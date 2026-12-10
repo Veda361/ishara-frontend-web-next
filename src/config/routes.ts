@@ -21,6 +21,13 @@ export const APP_ROUTES = {
     paymentSuccess: (bookingId: string) => `/passenger/bookings/${bookingId}/success`,
     review: (bookingId: string) => `/passenger/bookings/${bookingId}/review`,
     profile: '/passenger/profile',
+    notifications: '/passenger/notifications',
+    history: '/passenger/history',
+    savedLocations: '/passenger/saved-locations',
+    paymentMethods: '/passenger/payment-methods',
+    support: '/passenger/support',
+    settings: '/passenger/settings',
+    sos: '/passenger/sos',
   },
   driver: {
     home: '/driver',

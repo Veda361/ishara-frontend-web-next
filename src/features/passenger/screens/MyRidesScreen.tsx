@@ -1,48 +1,23 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import {
-  Armchair,
-  ArrowLeft,
-  ArrowRight,
-  Bus,
-  Check,
-  Clock,
-  Phone,
-  Route,
-  Star,
-  Wallet,
-} from 'lucide-react';
+import { ArrowLeft, Bus, ShieldAlert } from 'lucide-react';
 import { PageContainer } from '@/components/common/PageContainer';
 import { AuthRouteGate } from '@/components/auth/AuthRouteGate';
 import { APP_ROUTES } from '@/config/routes';
 import { useAuthGuard } from '@/features/auth/hooks/useAuthGuard';
+import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
+import { ConfirmationDialog } from '../components/ConfirmationDialog';
+import { MyRideCard } from '../components/MyRideComponents';
 import { PassengerAppShell } from '../components/PassengerAppShell';
 import commonStyles from '../components/PassengerCommon.module.css';
+import { TravelSafetyBottomSheet } from '../components/SafetyComponents';
 import { usePassenger } from '../hooks/usePassenger';
-import { formatCurrencyInr } from '../services/passengerService';
 import type { PassengerBooking } from '../types';
 
 type MyRidesTab = 'UPCOMING' | 'ONGOING' | 'PAST';
-
-const STEP_LABELS = [
-  'Request sent',
-  'Accepted',
-  'Driver arriving',
-  'In progress',
-];
-
-function getStepIndex(booking: PassengerBooking): number {
-  if (booking.status === 'REQUEST_SENT') return 0;
-  if (booking.status === 'DRIVER_ACCEPTED') return 1;
-  if (booking.status === 'DRIVER_ARRIVING') return 2;
-  if (booking.status === 'IN_PROGRESS' || booking.status === 'COMPLETED')
-    return 3;
-  return 0;
-}
 
 export function MyRidesScreen() {
   const router = useRouter();
@@ -50,14 +25,26 @@ export function MyRidesScreen() {
     minStep: 'PROFILE_COMPLETED',
     requiredRole: 'PASSENGER',
   });
+  const { state } = useAuthSession();
   const {
     bookings,
+    liveLocationSharingActive,
     cancelBooking,
     advanceBookingStatus,
+    toggleLiveLocationSharing,
+    submitSafetyReport,
+    triggerSos,
   } = usePassenger();
 
   const [tab, setTab] = useState<MyRidesTab>('UPCOMING');
-  const [contactNotice, setContactNotice] = useState<string | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<PassengerBooking | null>(null);
+  const [contactTarget, setContactTarget] = useState<PassengerBooking | null>(
+    null,
+  );
+  const [safetySheetOpen, setSafetySheetOpen] = useState(false);
+  const [safetyBooking, setSafetyBooking] = useState<PassengerBooking | null>(
+    null,
+  );
 
   const grouped = useMemo(() => {
     const upcoming = bookings.filter(
@@ -84,6 +71,30 @@ export function MyRidesScreen() {
         ? grouped.ongoing
         : grouped.past;
 
+  const handleOpenSafety = (booking?: PassengerBooking | null) => {
+    setSafetyBooking(
+      booking ??
+        grouped.ongoing[0] ??
+        grouped.upcoming[0] ??
+        null,
+    );
+    setSafetySheetOpen(true);
+  };
+
+  const handleTriggerSos = async (
+    locationLabel: string,
+    locationSource: 'BROWSER_GPS' | 'UNAVAILABLE_DEMO',
+  ) => {
+    const emergencyContactsCount = state.profile?.emergencyContact ? 1 : 3;
+    await triggerSos({
+      emergencyContactsCount,
+      locationLabel,
+      locationSource,
+    });
+    setSafetySheetOpen(false);
+    router.push(APP_ROUTES.passenger.sos);
+  };
+
   return (
     <PassengerAppShell activeTab="my-rides">
       <main className={commonStyles.main}>
@@ -101,15 +112,70 @@ export function MyRidesScreen() {
               <div>
                 <h1 className={commonStyles.pageTitle}>My Rides</h1>
                 <p className={commonStyles.pageSubtitle}>
-                  Track requests, active trips, fare payments, and reviews
+                  Track requests, active trips, payments, and ride safety
                 </p>
               </div>
             </div>
+
+            <button
+              type="button"
+              onClick={() => handleOpenSafety(null)}
+              style={{
+                padding: '9px 14px',
+                borderRadius: '999px',
+                border: '1px solid #fecdd3',
+                backgroundColor: '#fff3f4',
+                color: '#ef3548',
+                fontSize: '0.8125rem',
+                fontWeight: 800,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                cursor: 'pointer',
+              }}
+            >
+              <ShieldAlert size={15} aria-hidden="true" />
+              <span>Travel Safety</span>
+            </button>
           </div>
 
-          {contactNotice ? (
-            <div className={commonStyles.feedbackBannerInfo} role="status">
-              {contactNotice}
+          {contactTarget ? (
+            <div
+              className={commonStyles.feedbackBannerInfo}
+              role="status"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '10px',
+                flexWrap: 'wrap',
+              }}
+            >
+              <span>
+                Driver Contact ({contactTarget.driverName} ·{' '}
+                {contactTarget.serviceName}): Mock safety helpline proxy ready.
+              </span>
+              <div style={{ display: 'flex', gap: '10px' }}>
+                <a
+                  href="tel:+919876543210"
+                  style={{ fontWeight: 800, color: '#3025d9' }}
+                >
+                  Open Dialer
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setContactTarget(null)}
+                  style={{
+                    border: 0,
+                    background: 'transparent',
+                    fontWeight: 700,
+                    color: '#5d6480',
+                    cursor: 'pointer',
+                  }}
+                >
+                  Dismiss
+                </button>
+              </div>
             </div>
           ) : null}
 
@@ -160,7 +226,10 @@ export function MyRidesScreen() {
           </div>
 
           {activeList.length === 0 ? (
-            <section className={commonStyles.card} style={{ textAlign: 'center', padding: '32px 20px' }}>
+            <section
+              className={commonStyles.card}
+              style={{ textAlign: 'center', padding: '32px 20px' }}
+            >
               <Bus size={30} color="#777b9b" aria-hidden="true" />
               <h2 style={{ margin: '10px 0 4px', fontSize: '1.125rem', fontWeight: 800 }}>
                 No {tab.toLowerCase()} rides
@@ -178,278 +247,57 @@ export function MyRidesScreen() {
             </section>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-              {activeList.map((booking) => {
-                const stepIdx = getStepIndex(booking);
-                const isCancelled = booking.status === 'CANCELLED';
-                const isCompleted = booking.status === 'COMPLETED';
-                const isPending = booking.status === 'REQUEST_SENT';
-
-                return (
-                  <article key={booking.id} className={commonStyles.card}>
-                    {/* Card Header */}
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'flex-start',
-                        justifyContent: 'space-between',
-                        gap: '12px',
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                        <Image
-                          src={booking.vehicleImage}
-                          alt={booking.serviceName}
-                          width={64}
-                          height={46}
-                          style={{ borderRadius: '10px', objectFit: 'cover', flexShrink: 0 }}
-                        />
-                        <div>
-                          <h2 style={{ margin: 0, fontSize: '1.0625rem', fontWeight: 800 }}>
-                            {booking.serviceName}
-                          </h2>
-                          <p style={{ margin: '2px 0 0', fontSize: '0.8125rem', color: '#777b9b' }}>
-                            {booking.driverName} •{' '}
-                            <Star size={12} fill="#f59e0b" color="#f59e0b" style={{ verticalAlign: 'middle' }} />{' '}
-                            {booking.driverRating.toFixed(1)} ({booking.reviewCount})
-                          </p>
-                        </div>
-                      </div>
-
-                      <div style={{ textAlign: 'right' }}>
-                        <span
-                          className={
-                            isPending
-                              ? commonStyles.pillAmber
-                              : isCancelled
-                                ? commonStyles.pillRed
-                                : commonStyles.pillGreen
-                          }
-                        >
-                          {booking.status === 'REQUEST_SENT'
-                            ? 'Pending'
-                            : booking.status === 'DRIVER_ARRIVING'
-                              ? '● Driver Arriving'
-                              : booking.status === 'COMPLETED'
-                                ? '● Completed'
-                                : booking.status.replaceAll('_', ' ')}
-                        </span>
-                        <p style={{ margin: '6px 0 0', fontWeight: 800, fontSize: '1rem' }}>
-                          {formatCurrencyInr(booking.fareBreakdown.baseFareInr)}
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* Route & Departure */}
-                    <div
-                      style={{
-                        marginTop: '12px',
-                        paddingTop: '10px',
-                        borderTop: '1px solid #eef0fa',
-                      }}
-                    >
-                      <p style={{ margin: 0, fontWeight: 800, color: '#11152f' }}>
-                        {booking.pickupName} → {booking.destinationName}
-                      </p>
-                      <p style={{ margin: '2px 0 0', fontSize: '0.8125rem', color: '#777b9b' }}>
-                        {booking.dateLabel} • {booking.departureTimeRangeLabel}
-                      </p>
-                    </div>
-
-                    {/* 4-Step Progress Bar for Active Upcoming & Ongoing Rides */}
-                    {tab !== 'PAST' ? (
-                      <div
-                        style={{
-                          marginTop: '14px',
-                          display: 'grid',
-                          gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-                          gap: '6px',
-                          textAlign: 'center',
-                        }}
-                      >
-                        {STEP_LABELS.map((label, idx) => {
-                          const done = idx < stepIdx;
-                          const current = idx === stepIdx;
-                          return (
-                            <div key={label} style={{ position: 'relative' }}>
-                              <span
-                                style={{
-                                  width: '26px',
-                                  height: '26px',
-                                  margin: '0 auto 5px',
-                                  borderRadius: '999px',
-                                  backgroundColor:
-                                    done || current ? '#4035f5' : '#e6e8f6',
-                                  color:
-                                    done || current ? '#ffffff' : '#777b9b',
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  fontSize: '0.72rem',
-                                  fontWeight: 800,
-                                }}
-                              >
-                                {done ? (
-                                  <Check size={13} aria-hidden="true" />
-                                ) : current ? (
-                                  '●'
-                                ) : (
-                                  ''
-                                )}
-                              </span>
-                              <p
-                                style={{
-                                  margin: 0,
-                                  fontSize: '0.72rem',
-                                  fontWeight: current ? 800 : 600,
-                                  color:
-                                    done || current ? '#11152f' : '#777b9b',
-                                }}
-                              >
-                                {label}
-                              </p>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <div
-                        style={{
-                          marginTop: '12px',
-                          padding: '10px 12px',
-                          borderRadius: '12px',
-                          backgroundColor: '#f7f8ff',
-                          display: 'grid',
-                          gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-                          gap: '8px',
-                          fontSize: '0.8125rem',
-                        }}
-                      >
-                        <div>
-                          <span style={{ color: '#777b9b', display: 'block', fontSize: '0.72rem' }}>
-                            <Clock size={12} style={{ verticalAlign: 'middle', marginRight: '3px' }} />
-                            Duration
-                          </span>
-                          <strong>{booking.durationMin} min</strong>
-                        </div>
-                        <div>
-                          <span style={{ color: '#777b9b', display: 'block', fontSize: '0.72rem' }}>
-                            <Route size={12} style={{ verticalAlign: 'middle', marginRight: '3px' }} />
-                            Distance
-                          </span>
-                          <strong>{booking.distanceKm} km</strong>
-                        </div>
-                        <div>
-                          <span style={{ color: '#777b9b', display: 'block', fontSize: '0.72rem' }}>
-                            <Armchair size={12} style={{ verticalAlign: 'middle', marginRight: '3px' }} />
-                            Seats
-                          </span>
-                          <strong>{booking.seatsBooked}</strong>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* State-Dependent Action Buttons */}
-                    <div
-                      style={{
-                        marginTop: '14px',
-                        display: 'grid',
-                        gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
-                        gap: '10px',
-                      }}
-                    >
-                      {isPending ? (
-                        <button
-                          type="button"
-                          onClick={() => cancelBooking(booking.id)}
-                          className={commonStyles.dangerOutlineCta}
-                        >
-                          Cancel Request
-                        </button>
-                      ) : null}
-
-                      {(booking.status === 'DRIVER_ACCEPTED' ||
-                        booking.status === 'DRIVER_ARRIVING' ||
-                        booking.status === 'IN_PROGRESS') ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setContactNotice(
-                              `Demo contact preview for ${booking.driverName} (${booking.serviceName}): Mock safety line ready.`,
-                            )
-                          }
-                          className={commonStyles.outlineCta}
-                        >
-                          <Phone size={15} aria-hidden="true" />
-                          <span>Contact Driver</span>
-                        </button>
-                      ) : null}
-
-                      {tab !== 'PAST' && booking.paymentStatus !== 'PAID' && booking.status !== 'REQUEST_SENT' ? (
-                        <Link
-                          href={APP_ROUTES.passenger.fare(booking.id)}
-                          className={commonStyles.primaryCta}
-                        >
-                          <Wallet size={15} aria-hidden="true" />
-                          <span>Pay Fare</span>
-                          <ArrowRight size={15} aria-hidden="true" />
-                        </Link>
-                      ) : null}
-
-                      {isPending ? (
-                        <Link
-                          href={APP_ROUTES.passenger.requestStatus(
-                            booking.requestId,
-                          )}
-                          className={commonStyles.primaryCta}
-                        >
-                          <span>View Status</span>
-                          <ArrowRight size={15} aria-hidden="true" />
-                        </Link>
-                      ) : null}
-
-                      {isCompleted && !booking.reviewSubmitted ? (
-                        <Link
-                          href={APP_ROUTES.passenger.review(booking.id)}
-                          className={commonStyles.outlineCta}
-                        >
-                          <Star size={15} aria-hidden="true" />
-                          <span>Rate Ride</span>
-                        </Link>
-                      ) : null}
-
-                      {booking.status === 'IN_PROGRESS' ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            advanceBookingStatus(booking.id, 'COMPLETED');
-                            setTab('PAST');
-                          }}
-                          className={commonStyles.outlineCta}
-                        >
-                          Complete Demo Ride →
-                        </button>
-                      ) : null}
-
-                      <Link
-                        href={
-                          booking.paymentStatus === 'PAID'
-                            ? APP_ROUTES.passenger.paymentSuccess(booking.id)
-                            : APP_ROUTES.passenger.rideRoute(booking.rideId)
-                        }
-                        className={commonStyles.outlineCta}
-                      >
-                        <span>View Details</span>
-                        <ArrowRight size={15} aria-hidden="true" />
-                      </Link>
-                    </div>
-                  </article>
-                );
-              })}
+              {activeList.map((booking) => (
+                <MyRideCard
+                  key={booking.id}
+                  booking={booking}
+                  tab={tab}
+                  onRequestCancel={setCancelTarget}
+                  onContactDriver={setContactTarget}
+                  onOpenSafety={handleOpenSafety}
+                  onCompleteDemoRide={(id) => {
+                    advanceBookingStatus(id, 'COMPLETED');
+                    setTab('PAST');
+                  }}
+                />
+              ))}
             </div>
           )}
         </PageContainer>
       </main>
+
+      {/* Cancel Request Confirmation Dialog */}
+      <ConfirmationDialog
+        open={Boolean(cancelTarget)}
+        title="Cancel ride request?"
+        description={
+          cancelTarget
+            ? `Are you sure you want to cancel your request on ${cancelTarget.serviceName} (${cancelTarget.pickupName} → ${cancelTarget.destinationName})?`
+            : ''
+        }
+        confirmLabel="Yes, Cancel Request"
+        cancelLabel="Keep Request"
+        tone="danger"
+        onCancel={() => setCancelTarget(null)}
+        onConfirm={() => {
+          if (cancelTarget) {
+            cancelBooking(cancelTarget.id);
+            setCancelTarget(null);
+            setTab('PAST');
+          }
+        }}
+      />
+
+      {/* Travel Safety Bottom Sheet (Screen 7) */}
+      <TravelSafetyBottomSheet
+        open={safetySheetOpen}
+        booking={safetyBooking}
+        liveLocationSharingActive={liveLocationSharingActive}
+        onClose={() => setSafetySheetOpen(false)}
+        onConfirmTriggerSos={handleTriggerSos}
+        onShareLocation={toggleLiveLocationSharing}
+        onSubmitReport={submitSafetyReport}
+      />
     </PassengerAppShell>
   );
 }
-

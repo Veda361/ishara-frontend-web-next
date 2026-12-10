@@ -158,3 +158,102 @@ export interface ReviewSubmissionInput {
   comment: string;
 }
 
+export type PassengerNotificationCategory =
+  | 'ALL'
+  | 'RIDE_UPDATES'
+  | 'ACCOUNT'
+  | 'SYSTEM';
+
+export type PassengerNotificationGroup = 'TODAY' | 'EARLIER' | 'THIS_MONTH';
+
+export interface PassengerNotification {
+  id: string;
+  category: Exclude<PassengerNotificationCategory, 'ALL'>;
+  group: PassengerNotificationGroup;
+  iconKey:
+    | 'bus'
+    | 'alert'
+    | 'megaphone'
+    | 'star'
+    | 'settings'
+    | 'card'
+    | 'failed';
+  tone: 'blue' | 'green' | 'red' | 'violet' | 'amber' | 'neutral';
+  title: string;
+  description: string;
+  timeLabel: string;
+  read: boolean;
+  destinationHref: string;
+}
+
+export type RideHistoryFilterTab =
+  | 'ALL'
+  | 'COMPLETED'
+  | 'PENDING'
+  | 'CANCELLED';
+
+export type RideHistoryPeriod =
+  | 'THIS_WEEK'
+  | 'LAST_MONTH'
+  | 'OLDER_MONTHS';
+
+export interface RideHistoryEntry {
+  id: string;
+  rideId: string;
+  bookingId?: string;
+  dayNumber: string;
+  monthLabel: string;
+  period: RideHistoryPeriod;
+  periodHeading: string;
+  sourceName: string;
+  destinationName: string;
+  departureTimeLabel: string;
+  arrivalTimeLabel: string;
+  durationMin: number;
+  vehicleImage: string;
+  vehicleRegistration: string;
+  fareInr: number;
+  status: Exclude<RideHistoryFilterTab, 'ALL'>;
+  destinationHref: string;
+}
+
+export interface SavedLocationItem {
+  id: string;
+  label: string;
+  stopName: string;
+  area: string;
+  tag: 'HOME' | 'COLLEGE' | 'FREQUENT';
+}
+
+export interface PassengerSafetyIssueReport {
+  id: string;
+  bookingId?: string;
+  category: string;
+  description: string;
+  submittedAtIso: string;
+}
+
+export interface SosTimelineStepItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  timestampLabel: string;
+  completed: boolean;
+}
+
+export interface PassengerSosSession {
+  active: boolean;
+  sosId: string;
+  startedAtMs: number;
+  contactsNotifiedCount: number;
+  driverName: string | null;
+  rideId: string | null;
+  pickupName: string;
+  destinationName: string;
+  distanceLabel: string;
+  locationLabel: string;
+  locationSource: 'BROWSER_GPS' | 'UNAVAILABLE_DEMO';
+  events: readonly SosTimelineStepItem[];
+}
+
+

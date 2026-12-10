@@ -13,7 +13,10 @@ import {
   DEFAULT_RECENT_SEARCH_IDS,
   DEFAULT_SEARCH_QUERY,
   INITIAL_PASSENGER_BOOKINGS,
+  INITIAL_PASSENGER_NOTIFICATIONS,
+  INITIAL_SAVED_LOCATIONS,
   MOCK_AVAILABLE_RIDES,
+  MOCK_RIDE_HISTORY_ENTRIES,
   MOCK_WALLET_BALANCE_INR,
 } from '../data/mockPassengerData';
 import { passengerService } from '../services/passengerService';
@@ -22,10 +25,15 @@ import type {
   CampusStop,
   PassengerBooking,
   PassengerBookingStatus,
+  PassengerNotification,
+  PassengerSafetyIssueReport,
+  PassengerSosSession,
   PaymentMethodOption,
   PaymentVerificationResult,
   ReviewSubmissionInput,
+  RideHistoryEntry,
   RideSearchQuery,
+  SavedLocationItem,
 } from '../types';
 
 const PASSENGER_STORAGE_KEY = 'ishaara.passenger.flow.v1';
@@ -35,6 +43,12 @@ interface PersistedPassengerState {
   recentStopIds: string[];
   favoriteRideIds: string[];
   bookings: PassengerBooking[];
+  notifications: PassengerNotification[];
+  savedLocations: SavedLocationItem[];
+  safetyReports: PassengerSafetyIssueReport[];
+  sosSession: PassengerSosSession | null;
+  liveLocationSharingActive: boolean;
+  customAvatarUrl: string | null;
   walletBalanceInr: number;
   failedAttempt: {
     requestId: string;
@@ -49,6 +63,12 @@ function createInitialPassengerState(): PersistedPassengerState {
     recentStopIds: [...DEFAULT_RECENT_SEARCH_IDS],
     favoriteRideIds: [],
     bookings: [...INITIAL_PASSENGER_BOOKINGS],
+    notifications: [...INITIAL_PASSENGER_NOTIFICATIONS],
+    savedLocations: [...INITIAL_SAVED_LOCATIONS],
+    safetyReports: [],
+    sosSession: null,
+    liveLocationSharingActive: false,
+    customAvatarUrl: null,
     walletBalanceInr: MOCK_WALLET_BALANCE_INR,
     failedAttempt: null,
   };
@@ -60,6 +80,14 @@ interface PassengerContextValue {
   recentSearches: readonly CampusStop[];
   favoriteRideIds: readonly string[];
   bookings: readonly PassengerBooking[];
+  notifications: readonly PassengerNotification[];
+  unreadNotificationsCount: number;
+  rideHistoryEntries: readonly RideHistoryEntry[];
+  savedLocations: readonly SavedLocationItem[];
+  safetyReports: readonly PassengerSafetyIssueReport[];
+  sosSession: PassengerSosSession | null;
+  liveLocationSharingActive: boolean;
+  customAvatarUrl: string | null;
   walletBalanceInr: number;
   failedAttempt: PersistedPassengerState['failedAttempt'];
   updateSearchQuery: (partial: Partial<RideSearchQuery>) => void;
@@ -97,6 +125,24 @@ interface PassengerContextValue {
   submitReview: (
     input: ReviewSubmissionInput,
   ) => Promise<{ ok: boolean; error?: string }>;
+  markNotificationRead: (id: string) => void;
+  markAllNotificationsRead: () => void;
+  clearAllNotifications: () => void;
+  addSavedLocation: (label: string, stopName: string, area: string) => void;
+  removeSavedLocation: (id: string) => void;
+  setCustomAvatarUrl: (url: string | null) => void;
+  toggleLiveLocationSharing: (next?: boolean) => void;
+  submitSafetyReport: (
+    category: string,
+    description: string,
+    bookingId?: string,
+  ) => Promise<{ ok: boolean; errorMessage?: string }>;
+  triggerSos: (params: {
+    emergencyContactsCount: number;
+    locationLabel: string;
+    locationSource: 'BROWSER_GPS' | 'UNAVAILABLE_DEMO';
+  }) => Promise<PassengerSosSession>;
+  endSos: () => void;
 }
 
 const PassengerContext = createContext<PassengerContextValue | null>(null);
@@ -127,6 +173,21 @@ export function PassengerProvider({ children }: { children: React.ReactNode }) {
             bookings: Array.isArray(parsed.bookings)
               ? parsed.bookings
               : base.bookings,
+            notifications: Array.isArray(parsed.notifications)
+              ? parsed.notifications
+              : base.notifications,
+            savedLocations: Array.isArray(parsed.savedLocations)
+              ? parsed.savedLocations
+              : base.savedLocations,
+            safetyReports: Array.isArray(parsed.safetyReports)
+              ? parsed.safetyReports
+              : [],
+            sosSession: parsed.sosSession ?? null,
+            liveLocationSharingActive: Boolean(parsed.liveLocationSharingActive),
+            customAvatarUrl:
+              typeof parsed.customAvatarUrl === 'string'
+                ? parsed.customAvatarUrl
+                : null,
             walletBalanceInr:
               typeof parsed.walletBalanceInr === 'number'
                 ? parsed.walletBalanceInr
@@ -415,6 +476,183 @@ export function PassengerProvider({ children }: { children: React.ReactNode }) {
     [state.bookings],
   );
 
+  const unreadNotificationsCount = useMemo(
+    () => state.notifications.filter((n) => !n.read).length,
+    [state.notifications],
+  );
+
+  const rideHistoryEntries = useMemo<RideHistoryEntry[]>(() => {
+    // Sync live bookings into Ride History alongside historical fixtures
+    const dynamicFromBookings: RideHistoryEntry[] = state.bookings.map((b) => {
+      const status: RideHistoryEntry['status'] =
+        b.status === 'COMPLETED'
+          ? 'COMPLETED'
+          : b.status === 'CANCELLED'
+            ? 'CANCELLED'
+            : 'PENDING';
+      const [dep = '09:50 AM', arr = '10:20 AM'] =
+        b.departureTimeRangeLabel.split('–').map((s) => s.trim());
+      return {
+        id: `hist-${b.id}`,
+        rideId: b.rideId,
+        bookingId: b.id,
+        dayNumber: '12',
+        monthLabel: 'Oct',
+        period: 'THIS_WEEK',
+        periodHeading: 'This Week',
+        sourceName: b.pickupName,
+        destinationName: b.destinationName,
+        departureTimeLabel: dep,
+        arrivalTimeLabel: arr,
+        durationMin: b.durationMin,
+        vehicleImage: b.vehicleImage,
+        vehicleRegistration: 'UP32 AB 1234',
+        fareInr: b.fareBreakdown.totalInr,
+        status,
+        destinationHref:
+          b.paymentStatus === 'PAID'
+            ? `/passenger/bookings/${b.id}/success`
+            : `/passenger/requests/${b.requestId}`,
+      };
+    });
+
+    return [...dynamicFromBookings, ...MOCK_RIDE_HISTORY_ENTRIES];
+  }, [state.bookings]);
+
+  const markNotificationRead = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      notifications: prev.notifications.map((n) =>
+        n.id === id ? { ...n, read: true } : n,
+      ),
+    }));
+  }, []);
+
+  const markAllNotificationsRead = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      notifications: prev.notifications.map((n) => ({ ...n, read: true })),
+    }));
+  }, []);
+
+  const clearAllNotifications = useCallback(() => {
+    setState((prev) => ({ ...prev, notifications: [] }));
+  }, []);
+
+  const addSavedLocation = useCallback(
+    (label: string, stopName: string, area: string) => {
+      if (!label.trim() || !stopName.trim()) return;
+      setState((prev) => ({
+        ...prev,
+        savedLocations: [
+          ...prev.savedLocations,
+          {
+            id: `loc-${Date.now()}`,
+            label: label.trim(),
+            stopName: stopName.trim(),
+            area: area.trim() || 'Jhansi',
+            tag: 'FREQUENT',
+          },
+        ],
+      }));
+    },
+    [],
+  );
+
+  const removeSavedLocation = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      savedLocations: prev.savedLocations.filter((l) => l.id !== id),
+    }));
+  }, []);
+
+  const setCustomAvatarUrl = useCallback((url: string | null) => {
+    setState((prev) => ({ ...prev, customAvatarUrl: url }));
+  }, []);
+
+  const toggleLiveLocationSharing = useCallback((next?: boolean) => {
+    setState((prev) => ({
+      ...prev,
+      liveLocationSharingActive:
+        typeof next === 'boolean' ? next : !prev.liveLocationSharingActive,
+    }));
+  }, []);
+
+  const submitSafetyReport = useCallback(
+    async (category: string, description: string, bookingId?: string) => {
+      const res = await passengerService.submitSafetyIssueReport({
+        category,
+        description,
+        bookingId,
+      });
+      if (!res.ok || !res.report) {
+        return { ok: false, errorMessage: res.errorMessage };
+      }
+      const created = res.report;
+      setState((prev) => ({
+        ...prev,
+        safetyReports: [created, ...prev.safetyReports],
+      }));
+      return { ok: true };
+    },
+    [],
+  );
+
+  const triggerSos = useCallback(
+    async (params: {
+      emergencyContactsCount: number;
+      locationLabel: string;
+      locationSource: 'BROWSER_GPS' | 'UNAVAILABLE_DEMO';
+    }) => {
+      const activeBooking =
+        state.bookings.find(
+          (b) =>
+            b.status === 'IN_PROGRESS' ||
+            b.status === 'DRIVER_ARRIVING' ||
+            b.status === 'DRIVER_ACCEPTED',
+        ) ?? null;
+
+      const res = await passengerService.triggerSosEmergency({
+        activeBooking,
+        emergencyContactsCount: params.emergencyContactsCount,
+        locationLabel: params.locationLabel,
+        locationSource: params.locationSource,
+      });
+
+      setState((prev) => ({
+        ...prev,
+        sosSession: res.session,
+        liveLocationSharingActive: true,
+        notifications: [
+          {
+            id: `p-notif-sos-${Date.now()}`,
+            category: 'RIDE_UPDATES',
+            group: 'TODAY',
+            iconKey: 'alert',
+            tone: 'red',
+            title: 'SOS safety workflow activated',
+            description: `Location sharing prepared near ${params.locationLabel} (Demo workflow).`,
+            timeLabel: 'Just now',
+            read: false,
+            destinationHref: '/passenger/sos',
+          },
+          ...prev.notifications,
+        ],
+      }));
+
+      return res.session;
+    },
+    [state.bookings],
+  );
+
+  const endSos = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      sosSession: null,
+      liveLocationSharingActive: false,
+    }));
+  }, []);
+
   const value = useMemo<PassengerContextValue>(
     () => ({
       hydrated,
@@ -422,6 +660,14 @@ export function PassengerProvider({ children }: { children: React.ReactNode }) {
       recentSearches,
       favoriteRideIds: state.favoriteRideIds,
       bookings: state.bookings,
+      notifications: state.notifications,
+      unreadNotificationsCount,
+      rideHistoryEntries,
+      savedLocations: state.savedLocations,
+      safetyReports: state.safetyReports,
+      sosSession: state.sosSession,
+      liveLocationSharingActive: state.liveLocationSharingActive,
+      customAvatarUrl: state.customAvatarUrl,
       walletBalanceInr: state.walletBalanceInr,
       failedAttempt: state.failedAttempt,
       updateSearchQuery,
@@ -438,15 +684,33 @@ export function PassengerProvider({ children }: { children: React.ReactNode }) {
       cancelBooking,
       processBookingPayment,
       submitReview,
+      markNotificationRead,
+      markAllNotificationsRead,
+      clearAllNotifications,
+      addSavedLocation,
+      removeSavedLocation,
+      setCustomAvatarUrl,
+      toggleLiveLocationSharing,
+      submitSafetyReport,
+      triggerSos,
+      endSos,
     }),
     [
       hydrated,
       state.searchQuery,
       state.favoriteRideIds,
       state.bookings,
+      state.notifications,
+      state.savedLocations,
+      state.safetyReports,
+      state.sosSession,
+      state.liveLocationSharingActive,
+      state.customAvatarUrl,
       state.walletBalanceInr,
       state.failedAttempt,
       recentSearches,
+      unreadNotificationsCount,
+      rideHistoryEntries,
       updateSearchQuery,
       swapSearchStops,
       recordRecentStop,
@@ -461,6 +725,16 @@ export function PassengerProvider({ children }: { children: React.ReactNode }) {
       cancelBooking,
       processBookingPayment,
       submitReview,
+      markNotificationRead,
+      markAllNotificationsRead,
+      clearAllNotifications,
+      addSavedLocation,
+      removeSavedLocation,
+      setCustomAvatarUrl,
+      toggleLiveLocationSharing,
+      submitSafetyReport,
+      triggerSos,
+      endSos,
     ],
   );
 

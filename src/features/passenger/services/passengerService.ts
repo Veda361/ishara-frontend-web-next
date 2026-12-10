@@ -8,10 +8,16 @@ import type {
   CampusStop,
   FareBreakdown,
   PassengerBooking,
+  PassengerNotification,
+  PassengerNotificationCategory,
+  PassengerSafetyIssueReport,
+  PassengerSosSession,
   PaymentMethodOption,
   PaymentVerificationResult,
   ReviewSubmissionInput,
   RideFilterChip,
+  RideHistoryEntry,
+  RideHistoryFilterTab,
   RideSearchQuery,
   RideSearchResult,
   RideSortOption,
@@ -432,6 +438,142 @@ export const passengerService = {
       return 'Feedback comment must be 200 characters or fewer.';
     }
     return null;
+  },
+
+  filterNotifications(
+    items: readonly PassengerNotification[],
+    category: PassengerNotificationCategory,
+  ): PassengerNotification[] {
+    if (category === 'ALL') return [...items];
+    return items.filter((n) => n.category === category);
+  },
+
+  filterRideHistory(
+    items: readonly RideHistoryEntry[],
+    tab: RideHistoryFilterTab,
+    plateFilter?: string,
+  ): RideHistoryEntry[] {
+    const query = (plateFilter ?? '').trim().toLowerCase();
+    return items.filter((entry) => {
+      if (tab !== 'ALL' && entry.status !== tab) return false;
+      if (
+        query &&
+        !entry.sourceName.toLowerCase().includes(query) &&
+        !entry.destinationName.toLowerCase().includes(query) &&
+        !entry.vehicleRegistration.toLowerCase().includes(query)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  },
+
+  async submitSafetyIssueReport(params: {
+    bookingId?: string;
+    category: string;
+    description: string;
+  }): Promise<{
+    ok: boolean;
+    report?: PassengerSafetyIssueReport;
+    errorMessage?: string;
+    isMock: boolean;
+  }> {
+    const trimmed = params.description.trim();
+    if (trimmed.length < 5) {
+      return {
+        ok: false,
+        errorMessage: 'Describe the safety or ride issue (minimum 5 characters).',
+        isMock: PASSENGER_SERVICE_IS_MOCK,
+      };
+    }
+
+    await delay(260);
+    return {
+      ok: true,
+      isMock: PASSENGER_SERVICE_IS_MOCK,
+      report: {
+        id: `rep-${Date.now()}`,
+        bookingId: params.bookingId,
+        category: params.category,
+        description: trimmed,
+        submittedAtIso: new Date().toISOString(),
+      },
+    };
+  },
+
+  async triggerSosEmergency(params: {
+    activeBooking?: PassengerBooking | null;
+    emergencyContactsCount: number;
+    locationLabel: string;
+    locationSource: 'BROWSER_GPS' | 'UNAVAILABLE_DEMO';
+  }): Promise<{
+    ok: boolean;
+    session: PassengerSosSession;
+    isMock: boolean;
+  }> {
+    await delay(250);
+    const now = Date.now();
+    const timeLabel = new Date(now).toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const driverName = params.activeBooking?.driverName ?? null;
+
+    return {
+      ok: true,
+      isMock: PASSENGER_SERVICE_IS_MOCK,
+      session: {
+        active: true,
+        sosId: `sos-${now}`,
+        startedAtMs: now,
+        contactsNotifiedCount: Math.max(1, params.emergencyContactsCount),
+        driverName,
+        rideId: params.activeBooking?.rideId ?? null,
+        pickupName: params.activeBooking?.pickupName ?? 'SRGI Campus',
+        destinationName:
+          params.activeBooking?.destinationName ?? 'BHU Gate',
+        distanceLabel: params.activeBooking
+          ? `${params.activeBooking.distanceKm} km`
+          : '2.5 km',
+        locationLabel: params.locationLabel,
+        locationSource: params.locationSource,
+        events: [
+          {
+            id: 'ev-contacts',
+            title: 'Emergency contacts prepared',
+            subtitle: `${Math.max(1, params.emergencyContactsCount)} contact(s) queued (Mock prototype — no SMS dispatched)`,
+            timestampLabel: timeLabel,
+            completed: true,
+          },
+          {
+            id: 'ev-driver',
+            title: driverName
+              ? 'Driver/Conductor alert prepared'
+              : 'Nearby route alert queued',
+            subtitle: driverName
+              ? `${driverName} flagged in demo session`
+              : 'Waiting for backend dispatch integration',
+            timestampLabel: timeLabel,
+            completed: true,
+          },
+          {
+            id: 'ev-support',
+            title: 'Support team notification prepared',
+            subtitle:
+              'Ishaara emergency workflow prototype initialized (backend API required for live dispatch)',
+            timestampLabel: timeLabel,
+            completed: true,
+          },
+          {
+            id: 'ev-live',
+            title: 'Help workflow monitoring',
+            subtitle: 'Use 112 / 100 directly in any real emergency',
+            timestampLabel: timeLabel,
+            completed: false,
+          },
+        ],
+      },
+    };
   },
 };
 

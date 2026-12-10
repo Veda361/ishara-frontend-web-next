@@ -21,7 +21,7 @@ import { APP_ROUTES } from '@/config/routes';
 import { useAuthGuard } from '@/features/auth/hooks/useAuthGuard';
 import { PassengerAppShell } from '../components/PassengerAppShell';
 import commonStyles from '../components/PassengerCommon.module.css';
-import { RequestTimeline } from '../components/RequestTimeline';
+import { RequestTimeline as RideRequestTimeline } from '../components/RequestTimeline';
 import { usePassenger } from '../hooks/usePassenger';
 
 export function RequestStatusScreen({ requestId }: { requestId: string }) {
@@ -54,9 +54,10 @@ export function RequestStatusScreen({ requestId }: { requestId: string }) {
       )
     : null;
 
-  // Screen 11: Request Failed
+  // Screen 11 / 6: Request Failed
   if (isFailureView) {
     const handleRetry = async () => {
+      if (retrying) return;
       setRetrying(true);
       setRetryError(null);
       const res = await retryFailedRideRequest();
@@ -136,7 +137,7 @@ export function RequestStatusScreen({ requestId }: { requestId: string }) {
               </p>
 
               <div style={{ marginTop: '20px', textAlign: 'left' }}>
-                <RequestTimeline
+                <RideRequestTimeline
                   status="REQUEST_FAILED"
                   requestedAtLabel="Just now"
                 />
@@ -268,7 +269,7 @@ export function RequestStatusScreen({ requestId }: { requestId: string }) {
                   : commonStyles.pillAmber
               }
             >
-              {isDriverAccepted ? 'Driver Accepted' : 'Pending Driver Approval'}
+              {isDriverAccepted ? '● Driver Accepted' : 'Pending Driver Acceptance'}
             </span>
           </div>
 
@@ -276,15 +277,15 @@ export function RequestStatusScreen({ requestId }: { requestId: string }) {
             className={commonStyles.card}
             style={{ textAlign: 'center', padding: '24px 20px' }}
           >
-            {/* Dynamic Status Hero (Screen 9 Requesting vs Screen 10 Confirmed by Driver) */}
             <div
               style={{
-                width: '60px',
-                height: '60px',
+                width: '62px',
+                height: '62px',
                 margin: '0 auto 12px',
                 borderRadius: '999px',
-                backgroundColor: isDriverAccepted ? '#e7f8ef' : '#eef0ff',
-                color: isDriverAccepted ? '#16a765' : '#4035f5',
+                backgroundColor: '#e7f8ef',
+                color: '#16a765',
+                border: '6px solid #f0fdf6',
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -307,17 +308,17 @@ export function RequestStatusScreen({ requestId }: { requestId: string }) {
             <h1 style={{ margin: '6px 0 4px', fontSize: '1.5rem', fontWeight: 800, color: '#11152f' }}>
               {isDriverAccepted
                 ? 'Ride request confirmed!'
-                : 'Requesting your ride...'}
+                : 'Ride request sent!'}
             </h1>
             <p style={{ margin: 0, fontSize: '0.9375rem', color: '#777b9b' }}>
               {isDriverAccepted
-                ? 'Your driver accepted this request. Proceed to fare payment or track your pickup.'
+                ? 'Driver accepted your request! Proceed to fare payment or track your pickup.'
                 : "We've sent your ride request to the driver. You'll be notified once they respond."}
             </p>
 
             {/* Timeline */}
             <div style={{ marginTop: '22px', textAlign: 'left' }}>
-              <RequestTimeline
+              <RideRequestTimeline
                 status={booking.status}
                 requestedAtLabel={booking.requestedAtLabel}
               />
@@ -351,8 +352,8 @@ export function RequestStatusScreen({ requestId }: { requestId: string }) {
                   }
                 >
                   {booking.status === 'REQUEST_SENT'
-                    ? 'Awaiting Driver'
-                    : booking.status.replaceAll('_', ' ')}
+                    ? 'Awaiting Driver Acceptance'
+                    : '● Driver Accepted'}
                 </span>
               </div>
 
@@ -386,7 +387,6 @@ export function RequestStatusScreen({ requestId }: { requestId: string }) {
               </div>
             </div>
 
-            {/* Mock Driver Acceptance Trigger for QA Testing */}
             {booking.status === 'REQUEST_SENT' ? (
               <div
                 style={{
@@ -404,7 +404,7 @@ export function RequestStatusScreen({ requestId }: { requestId: string }) {
                 }}
               >
                 <span style={{ color: '#5d6480' }}>
-                  Mock Adapter: Request is pending driver approval.
+                  Mock Adapter: Pending backend driver acceptance confirmation.
                 </span>
                 <button
                   type="button"
@@ -426,25 +426,14 @@ export function RequestStatusScreen({ requestId }: { requestId: string }) {
               </div>
             ) : null}
 
-            {/* Primary & Secondary Actions */}
             <div style={{ marginTop: '18px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              {isDriverAccepted && booking.paymentStatus !== 'PAID' ? (
-                <Link
-                  href={APP_ROUTES.passenger.fare(booking.id)}
-                  className={commonStyles.primaryCta}
-                >
-                  <span>Proceed to Fare &amp; Payment</span>
-                  <ArrowRight size={18} aria-hidden="true" />
-                </Link>
-              ) : (
-                <Link
-                  href={APP_ROUTES.passenger.myRides}
-                  className={commonStyles.primaryCta}
-                >
-                  <span>View Status</span>
-                  <ArrowRight size={18} aria-hidden="true" />
-                </Link>
-              )}
+              <Link
+                href={APP_ROUTES.passenger.myRides}
+                className={commonStyles.primaryCta}
+              >
+                <span>View Status</span>
+                <ArrowRight size={18} aria-hidden="true" />
+              </Link>
 
               <Link
                 href={APP_ROUTES.passenger.dashboard}
@@ -459,4 +448,3 @@ export function RequestStatusScreen({ requestId }: { requestId: string }) {
     </PassengerAppShell>
   );
 }
-
