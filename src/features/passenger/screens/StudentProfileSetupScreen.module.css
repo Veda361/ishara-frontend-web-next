@@ -1,0 +1,204 @@
+.asideRoot {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 24px;
+  height: 100%;
+}
+
+.asideTop {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.badgeWrap {
+  display: flex;
+  justify-content: center;
+  padding: 16px;
+  border-radius: 20px;
+  background-color: #f4f5ff;
+  border: 1px solid #e2e5f8;
+}
+
+.asideTitle {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 800;
+  color: #11152f;
+}
+
+.asideBody {
+  margin: 6px 0 0;
+  font-size: 0.9rem;
+  color: #5d6480;
+  line-height: 1.55;
+}
+
+.emailPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background-color: #eef0ff;
+  color: #3025d9;
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.headerRow {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.stepEyebrow {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #777b9b;
+}
+
+.heading {
+  margin: 4px 0 0;
+  font-size: clamp(1.5rem, 3vw, 1.875rem);
+  font-weight: 800;
+  color: #11152f;
+}
+
+.subtitle {
+  margin: 4px 0 0;
+  font-size: 0.9375rem;
+  color: #777b9b;
+}
+
+.fieldList {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.fieldCard {
+  background-color: #fafafe;
+  border: 1px solid #e4e6f5;
+  border-radius: 16px;
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.fieldCardError {
+  border-color: #ef3548;
+  background-color: #fff6f7;
+}
+
+.fieldIcon {
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  background-color: #eef0ff;
+  color: #4035f5;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.fieldBody {
+  flex: 1;
+  min-width: 0;
+}
+
+.fieldLabel {
+  display: block;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #777b9b;
+}
+
+.input {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 2px 0 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: #11152f;
+  outline: none;
+}
+
+.phoneInputRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.prefix {
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: #11152f;
+}
+
+.verifyMiniBtn {
+  border: 1px solid #d5dafc;
+  background-color: #eef0ff;
+  color: #3025d9;
+  border-radius: 999px;
+  padding: 5px 11px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.campusPickerPanel {
+  margin-top: 8px;
+  border: 1px solid #d5dafc;
+  border-radius: 14px;
+  background-color: #ffffff;
+  padding: 10px;
+  box-shadow: 0 10px 24px rgba(17, 21, 47, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.campusOption {
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-radius: 10px;
+  padding: 9px 12px;
+  background-color: transparent;
+  color: #11152f;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.campusOption:hover,
+.campusOptionSelected {
+  background-color: #eef0ff;
+  color: #3025d9;
+}
+
+.fieldErrorText {
+  margin: 4px 0 0;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #ef3548;
+}
+

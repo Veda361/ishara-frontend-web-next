@@ -1,0 +1,57 @@
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.startBtn {
+  width: 100%;
+  min-height: 62px;
+  padding: var(--space-3) var(--space-5);
+  border-radius: var(--radius-lg);
+  border: 0;
+  background-color: var(--color-driver-primary);
+  color: #ffffff;
+  box-shadow: var(--shadow-cta-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  cursor: pointer;
+  transition: background-color var(--transition-fast), transform var(--transition-fast);
+}
+
+.startBtn:hover:not(:disabled) {
+  background-color: var(--color-driver-primary-hover);
+  transform: translateY(-1px);
+}
+
+.startBtn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.startTextGroup {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+}
+
+.startTitle {
+  font-size: var(--text-body-md);
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.startSub {
+  font-size: var(--text-caption);
+  opacity: 0.9;
+}
+
+.detailsBtn {
+  background-color: #ecf3fd;
+  border-color: #d7e5fb;
+  color: var(--color-driver-primary);
+}
+

@@ -1,0 +1,75 @@
+.header {
+  height: 68px;
+  background-color: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.inner {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.leftGroup {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.backLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 38px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  color: var(--color-ink-primary);
+  font-size: var(--text-body-sm);
+  font-weight: 600;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.backLink:hover {
+  background-color: var(--color-surface-subtle);
+  color: var(--color-brand-primary);
+}
+
+.backText {
+  display: none;
+}
+
+.brandDesktop {
+  display: none;
+}
+
+.rightGroup {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.secureBadge {
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--color-ink-muted);
+  background-color: var(--color-surface-subtle);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-pill);
+  padding: 4px 10px;
+}
+
+@media (min-width: 768px) {
+  .backText {
+    display: inline;
+  }
+
+  .brandDesktop {
+    display: inline-flex;
+    padding-left: var(--space-4);
+    border-left: 1px solid var(--color-border-default);
+  }
+}
+

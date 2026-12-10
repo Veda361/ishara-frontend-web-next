@@ -1,0 +1,250 @@
+.headerBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.headerLeft {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.heading {
+  margin: 0;
+  font-size: clamp(1.375rem, 2.8vw, 1.75rem);
+  font-weight: 800;
+  color: var(--color-ink-primary);
+}
+
+.subtitle {
+  margin: 2px 0 0;
+  font-size: var(--text-body-sm);
+  color: var(--color-ink-muted);
+}
+
+.rangeSelect {
+  height: 40px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid #d5e2fc;
+  background-color: var(--color-surface-white);
+  color: var(--color-ink-primary);
+  font-size: 0.84375rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.heroCard {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-2xl);
+  background: linear-gradient(125deg, #0b46f6 0%, #1d75ff 68%, #63a4ff 100%);
+  color: #ffffff;
+  padding: var(--space-5);
+  box-shadow: 0 12px 26px rgba(11, 70, 246, 0.24);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.heroLeft {
+  position: relative;
+  z-index: 2;
+}
+
+.heroEyebrow {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  opacity: 0.92;
+}
+
+.amountRow {
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.bigAmount {
+  margin: 0;
+  font-size: clamp(1.875rem, 4vw, 2.5rem);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.growthPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: var(--radius-md);
+  background-color: #ecfdf3;
+  color: #0d7a43;
+  font-size: 0.8125rem;
+  font-weight: 800;
+}
+
+.ridesSub {
+  margin: 8px 0 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  opacity: 0.94;
+}
+
+.heroArt {
+  position: relative;
+  width: 150px;
+  height: 110px;
+  border-radius: var(--radius-xl);
+  overflow: hidden;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+}
+
+.metricsStrip {
+  background-color: var(--color-surface-white);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-2xl);
+  padding: var(--space-4);
+  box-shadow: var(--shadow-sm);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.metricItem {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+
+.metricIcon {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-circle);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.metricVal {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 800;
+  color: var(--color-ink-primary);
+}
+
+.metricLbl {
+  margin: 0;
+  font-size: 0.72rem;
+  color: var(--color-ink-muted);
+}
+
+.chartsGrid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--space-4);
+}
+
+.recentCard {
+  background-color: var(--color-surface-white);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-2xl);
+  padding: var(--space-5);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.recentHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.recentList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.recentItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 12px;
+  border-radius: var(--radius-xl);
+  border: 1px solid #edf2fb;
+  background-color: #fbfdff;
+}
+
+.recentLeft {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.avatar {
+  border-radius: var(--radius-circle);
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.amountBadge {
+  padding: 4px 11px;
+  border-radius: var(--radius-md);
+  background-color: #dcfce7;
+  color: #0d7a43;
+  font-size: 0.875rem;
+  font-weight: 800;
+}
+
+.downloadBtn {
+  width: 100%;
+  height: 48px;
+  border-radius: var(--radius-xl);
+  border: 1px solid #cfe0fc;
+  background-color: #edf4ff;
+  color: var(--color-driver-primary);
+  font-size: 0.9375rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.downloadBtn:hover {
+  background-color: #e0ecff;
+}
+
+@media (min-width: 640px) {
+  .metricsStrip {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .heroArt {
+    width: 220px;
+    height: 126px;
+  }
+}
+
+@media (min-width: 900px) {
+  .chartsGrid {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  }
+}
+

@@ -1,0 +1,148 @@
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.boxed {
+  padding: var(--space-5);
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--color-border-default);
+  background-color: var(--color-surface-white);
+  box-shadow: var(--shadow-xs);
+}
+
+.row {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 34px;
+  flex-shrink: 0;
+}
+
+.node {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-pill);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.done {
+  background-color: #16a34a;
+  color: #ffffff;
+}
+
+.active-blue {
+  background-color: var(--color-driver-primary);
+  color: #ffffff;
+  box-shadow: 0 0 0 4px rgba(11, 70, 246, 0.16);
+}
+
+.active-amber {
+  background-color: #f59e0b;
+  color: #ffffff;
+  box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.18);
+}
+
+.error {
+  background-color: var(--color-status-error-fg);
+  color: #ffffff;
+}
+
+.pending {
+  background-color: var(--color-surface-white);
+  border: 2px solid #cbd5e1;
+  color: transparent;
+}
+
+.line {
+  width: 2px;
+  flex: 1;
+  min-height: 20px;
+  border-left: 2px dashed #cbd5e1;
+  margin-block: 4px;
+}
+
+.lineDone {
+  border-left: 2px solid #16a34a;
+}
+
+.content {
+  flex: 1;
+  min-width: 0;
+  padding-bottom: var(--space-5);
+}
+
+.row:last-child .content {
+  padding-bottom: 0;
+}
+
+.contentCard {
+  margin-bottom: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-default);
+  background-color: #f8fafd;
+}
+
+.row:last-child .contentCard {
+  margin-bottom: 0;
+}
+
+.contentGreen {
+  background-color: #ecfaf2;
+  border-color: #bde7cd;
+}
+
+.contentBlue {
+  background-color: #eef4ff;
+  border-color: #c7d9fd;
+}
+
+.contentAmber {
+  background-color: #fff6e6;
+  border-color: #fde1a9;
+}
+
+.contentError {
+  background-color: #fdecec;
+  border-color: #f5c2c0;
+}
+
+.titleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.title {
+  font-size: var(--text-body-sm);
+  font-weight: 700;
+  color: var(--color-ink-primary);
+}
+
+.desc {
+  margin: 3px 0 0;
+  font-size: var(--text-caption);
+  color: var(--color-ink-muted);
+  line-height: var(--leading-normal);
+}
+
+.timestamp {
+  margin: 4px 0 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--color-ink-secondary);
+}
+

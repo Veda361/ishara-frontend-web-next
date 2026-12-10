@@ -1,0 +1,223 @@
+.pageRoot {
+  min-height: 100dvh;
+  background-color: #f7f8ff;
+}
+
+.main {
+  padding-block: var(--space-4) var(--space-10);
+}
+
+.container {
+  max-width: 980px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.headerRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.headerLeft {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.backBtn {
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  border: 1px solid #e2e5f3;
+  background-color: #ffffff;
+  color: #11152f;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: var(--shadow-xs);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.backBtn:hover {
+  border-color: #4035f5;
+  color: #4035f5;
+}
+
+.pageTitle {
+  margin: 0;
+  font-size: clamp(1.25rem, 2.5vw, 1.625rem);
+  font-weight: 800;
+  color: #11152f;
+}
+
+.pageSubtitle {
+  margin: 2px 0 0;
+  font-size: 0.875rem;
+  color: #777b9b;
+}
+
+.card {
+  background-color: #ffffff;
+  border: 1px solid #e6e8f6;
+  border-radius: 20px;
+  padding: var(--space-4);
+  box-shadow: 0 6px 20px rgba(17, 21, 47, 0.05);
+}
+
+.softLavenderCard {
+  background-color: #f2f3ff;
+  border: 1px solid #e0e3fb;
+  border-radius: 16px;
+  padding: var(--space-4);
+}
+
+.primaryCta {
+  width: 100%;
+  min-height: 48px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #4035f5 0%, #3025d9 100%);
+  color: #ffffff;
+  font-size: 0.95rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-shadow: 0 8px 20px rgba(64, 53, 245, 0.25);
+  cursor: pointer;
+  transition: transform 140ms ease, box-shadow 140ms ease, opacity 140ms ease;
+}
+
+.primaryCta:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 10px 24px rgba(64, 53, 245, 0.32);
+}
+
+.primaryCta:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.outlineCta {
+  width: 100%;
+  min-height: 46px;
+  padding: 0 18px;
+  border: 1.5px solid #d5d9f2;
+  border-radius: 14px;
+  background-color: #ffffff;
+  color: #3025d9;
+  font-size: 0.9375rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.outlineCta:hover:not(:disabled) {
+  border-color: #4035f5;
+  background-color: #f7f8ff;
+}
+
+.dangerOutlineCta {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid #fecaca;
+  border-radius: 12px;
+  background-color: #fff5f5;
+  color: #ef3548;
+  font-size: 0.875rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.pillGreen {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background-color: #e7f8ef;
+  color: #16a765;
+  font-size: 0.75rem;
+  font-weight: 800;
+}
+
+.pillAmber {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background-color: #fff5e5;
+  color: #d97706;
+  font-size: 0.75rem;
+  font-weight: 800;
+}
+
+.pillRed {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background-color: #fef2f2;
+  color: #ef3548;
+  font-size: 0.75rem;
+  font-weight: 800;
+}
+
+.pillViolet {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background-color: #eef0ff;
+  color: #4035f5;
+  font-size: 0.75rem;
+  font-weight: 800;
+}
+
+.feedbackBannerOk {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background-color: #e7f8ef;
+  border: 1px solid #b5ebd0;
+  color: #0d7a43;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.feedbackBannerError {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background-color: #fff1f2;
+  border: 1px solid #fecdd3;
+  color: #be123c;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.feedbackBannerInfo {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background-color: #f0f2ff;
+  border: 1px solid #d5dafc;
+  color: #3025d9;
+  font-size: 0.84375rem;
+  font-weight: 600;
+}
+

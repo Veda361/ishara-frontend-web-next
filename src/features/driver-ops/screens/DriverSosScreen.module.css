@@ -1,0 +1,204 @@
+.sosHero {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-2xl);
+  background: linear-gradient(120deg, #101420 0%, #2a0a0d 65%, #4d0d13 100%);
+  color: #ffffff;
+  padding: var(--space-5);
+  min-height: 210px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.sosHeroBg {
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 55%;
+  opacity: 0.9;
+  pointer-events: none;
+}
+
+.sosHeroContent {
+  position: relative;
+  z-index: 2;
+  max-width: 440px;
+}
+
+.backLightBtn {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-circle);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background-color: #ffffff;
+  color: var(--color-ink-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.heroTitle {
+  margin: var(--space-3) 0 0;
+  font-size: clamp(1.625rem, 3.5vw, 2.25rem);
+  font-weight: 800;
+}
+
+.heroSub {
+  margin: 4px 0 0;
+  font-size: 1rem;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.heroDesc {
+  margin: var(--space-2) 0 0;
+  font-size: 0.875rem;
+  color: rgba(255, 255, 255, 0.78);
+  line-height: 1.45;
+}
+
+.sosButtonSection {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-4) 0;
+}
+
+.sosHoldContainer {
+  position: relative;
+  width: 196px;
+  height: 196px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sosRingSvg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.sosButton {
+  width: 152px;
+  height: 152px;
+  border-radius: var(--radius-circle);
+  border: 0;
+  background: radial-gradient(circle at 30% 30%, #ff4c4c 0%, #ef2323 70%, #c81414 100%);
+  color: #ffffff;
+  box-shadow: 0 16px 36px rgba(239, 35, 35, 0.36);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+  transition: transform 120ms ease;
+}
+
+.sosButtonHolding {
+  transform: scale(0.95);
+}
+
+.sosText {
+  font-size: 1.375rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.locationCard {
+  background-color: var(--color-surface-white);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-2xl);
+  padding: var(--space-4);
+  box-shadow: var(--shadow-sm);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.quickSectionHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.nonEmergencyTag {
+  padding: 5px 11px;
+  border-radius: var(--radius-md);
+  background-color: #fef2f2;
+  color: #dc2626;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.quickGrid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--space-3);
+}
+
+.quickCard {
+  border-radius: var(--radius-xl);
+  padding: var(--space-4);
+  border: 1px solid transparent;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  text-align: left;
+  cursor: pointer;
+}
+
+.quickIconCircle {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-circle);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.cardWhite {
+  background-color: var(--color-surface-white);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-2xl);
+  padding: var(--space-4);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.contactRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 12px;
+  border-radius: var(--radius-xl);
+  border: 1px solid #e6eefc;
+  background-color: #f8faff;
+  flex-wrap: wrap;
+}
+
+@media (min-width: 560px) {
+  .locationCard {
+    grid-template-columns: minmax(0, 1.25fr) minmax(160px, 0.85fr);
+  }
+
+  .quickGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+

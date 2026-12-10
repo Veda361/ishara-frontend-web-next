@@ -1,0 +1,101 @@
+.header {
+  display: grid;
+  grid-template-columns: 44px 1fr auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border-bottom: 1px solid var(--color-border-subtle);
+  background-color: var(--color-surface-white);
+}
+
+.left {
+  display: flex;
+  align-items: center;
+}
+
+.backBtn {
+  width: 38px;
+  height: 38px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background-color: transparent;
+  color: var(--color-ink-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color var(--transition-fast);
+}
+
+.backBtn:hover {
+  background-color: var(--color-surface-muted);
+}
+
+.center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+}
+
+.title {
+  font-size: var(--text-heading-sm);
+  font-weight: 700;
+  color: var(--color-ink-primary);
+}
+
+.right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 48px;
+}
+
+.stepText {
+  font-size: var(--text-body-sm);
+  font-weight: 600;
+  color: var(--color-ink-muted);
+  white-space: nowrap;
+}
+
+.progressTrack {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  max-width: 240px;
+}
+
+.progressNode {
+  display: flex;
+  align-items: center;
+  flex: 1;
+}
+
+.progressNode:last-child {
+  flex: 0;
+}
+
+.dot {
+  width: 12px;
+  height: 12px;
+  border-radius: var(--radius-pill);
+  background-color: #dce4f2;
+  flex-shrink: 0;
+  transition: background-color var(--transition-fast), transform var(--transition-fast);
+}
+
+.dotActive {
+  background-color: var(--color-driver-primary);
+}
+
+.connector {
+  height: 2.5px;
+  flex: 1;
+  background-color: #e4eaf5;
+  margin-inline: 2px;
+}
+
+.connectorActive {
+  background-color: var(--color-driver-primary);
+}
+

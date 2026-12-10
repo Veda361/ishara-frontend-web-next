@@ -1,0 +1,87 @@
+.page {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--gradient-surface-auth);
+}
+
+.main {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  padding-block: var(--space-5) var(--space-10);
+}
+
+.container {
+  width: 100%;
+}
+
+.compact {
+  max-width: 620px;
+}
+
+.wide {
+  max-width: 1040px;
+}
+
+.centeredCard {
+  background-color: var(--color-surface-white);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-2xl);
+  box-shadow: var(--shadow-lg);
+  padding: var(--space-6) var(--space-4);
+}
+
+.splitGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+  background-color: var(--color-surface-white);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-2xl);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+
+.asidePanel {
+  display: none;
+}
+
+.cardPanel {
+  padding: var(--space-6) var(--space-4);
+}
+
+@media (min-width: 768px) {
+  .main {
+    padding-block: var(--space-8) var(--space-12);
+  }
+
+  .centeredCard {
+    padding: var(--space-8) var(--space-10);
+  }
+
+  .cardPanel {
+    padding: var(--space-8) var(--space-10);
+  }
+}
+
+@media (min-width: 960px) {
+  .splitGrid {
+    grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+    gap: 0;
+  }
+
+  .asidePanel {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: var(--space-10);
+    background: linear-gradient(180deg, #f3f5ff 0%, #fafbff 100%);
+    border-right: 1px solid var(--color-border-subtle);
+  }
+
+  .cardPanel {
+    padding: var(--space-10);
+  }
+}
+
