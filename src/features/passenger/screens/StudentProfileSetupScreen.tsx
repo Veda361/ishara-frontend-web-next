@@ -15,6 +15,7 @@ import {
   ShieldAlert,
   User,
 } from 'lucide-react';
+import { useAnimationController } from '@/components/animations/AnimationProvider';
 import { AuthLayout } from '@/components/auth/AuthLayout';
 import { AuthRouteGate } from '@/components/auth/AuthRouteGate';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
@@ -34,6 +35,7 @@ import styles from './StudentProfileSetupScreen.module.css';
 
 export function StudentProfileSetupScreen() {
   const router = useRouter();
+  const { showToast } = useAnimationController();
   const guard = useAuthGuard({
     minStep: 'OTP_VERIFIED',
     requiredRole: 'PASSENGER',
@@ -162,6 +164,11 @@ export function StudentProfileSetupScreen() {
     }
 
     saveCompletedProfile(res.data);
+    showToast({
+      tone: 'success',
+      title: 'Profile Updated',
+      message: `Saved commute profile for ${res.data.fullName} (${res.data.campus}).`,
+    });
     router.push(APP_ROUTES.passenger.dashboard);
   };
 

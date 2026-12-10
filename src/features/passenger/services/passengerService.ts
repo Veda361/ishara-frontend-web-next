@@ -246,7 +246,7 @@ export const passengerService = {
     ride: AvailableRide;
     searchQuery: RideSearchQuery;
     existingBookings: readonly PassengerBooking[];
-    simulateFailure?: 'NETWORK' | 'NO_SEATS' | 'EXPIRED';
+    simulateFailure?: 'NETWORK' | 'NO_SEATS' | 'EXPIRED' | 'DRIVER_REJECTED';
   }): Promise<{
     ok: boolean;
     booking?: PassengerBooking;
@@ -254,6 +254,7 @@ export const passengerService = {
       | 'DUPLICATE_REQUEST'
       | 'NO_SEATS'
       | 'EXPIRED_RIDE'
+      | 'DRIVER_REJECTED'
       | 'NETWORK_ERROR';
     errorMessage?: string;
     isMock: boolean;
@@ -312,6 +313,15 @@ export const passengerService = {
         errorCode: 'EXPIRED_RIDE',
         errorMessage:
           'This shuttle departure window has already passed. Search for the next departure.',
+        isMock: true,
+      };
+    }
+    if (params.simulateFailure === 'DRIVER_REJECTED') {
+      return {
+        ok: false,
+        errorCode: 'DRIVER_REJECTED',
+        errorMessage:
+          'The driver could not accept your request due to route capacity.',
         isMock: true,
       };
     }

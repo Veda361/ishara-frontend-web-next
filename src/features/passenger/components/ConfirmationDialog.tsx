@@ -2,6 +2,7 @@
 
 import { X } from 'lucide-react';
 import commonStyles from './PassengerCommon.module.css';
+import animStyles from '@/components/animations/AnimationPrimitives.module.css';
 
 interface ConfirmationDialogProps {
   open: boolean;
@@ -46,7 +47,7 @@ export function ConfirmationDialog({
       }}
     >
       <div
-        className={commonStyles.card}
+        className={`${commonStyles.card} ${animStyles.dialogEnter}`}
         style={{
           width: '100%',
           maxWidth: '420px',

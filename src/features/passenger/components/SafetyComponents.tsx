@@ -20,6 +20,7 @@ import {
 import type { PassengerBooking, PassengerSosSession, SosTimelineStepItem } from '../types';
 import { ConfirmationDialog } from './ConfirmationDialog';
 import commonStyles from './PassengerCommon.module.css';
+import animStyles from '@/components/animations/AnimationPrimitives.module.css';
 
 export function SafetyActionCard({
   icon: Icon,
@@ -227,6 +228,7 @@ export function TravelSafetyBottomSheet({
         }}
       >
         <div
+          className={animStyles.sheetEnter}
           style={{
             width: '100%',
             maxWidth: '580px',

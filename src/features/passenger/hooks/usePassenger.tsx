@@ -8,6 +8,7 @@ import {
   useMemo,
   useState,
 } from 'react';
+import { useAnimationController } from '@/components/animations/AnimationProvider';
 import {
   CAMPUS_STOPS,
   DEFAULT_RECENT_SEARCH_IDS,
@@ -30,6 +31,7 @@ import type {
   PassengerSosSession,
   PaymentMethodOption,
   PaymentVerificationResult,
+  ResolvedSosSummary,
   ReviewSubmissionInput,
   RideHistoryEntry,
   RideSearchQuery,
@@ -47,6 +49,7 @@ interface PersistedPassengerState {
   savedLocations: SavedLocationItem[];
   safetyReports: PassengerSafetyIssueReport[];
   sosSession: PassengerSosSession | null;
+  resolvedSosSummary: ResolvedSosSummary | null;
   liveLocationSharingActive: boolean;
   customAvatarUrl: string | null;
   walletBalanceInr: number;
@@ -67,6 +70,7 @@ function createInitialPassengerState(): PersistedPassengerState {
     savedLocations: [...INITIAL_SAVED_LOCATIONS],
     safetyReports: [],
     sosSession: null,
+    resolvedSosSummary: null,
     liveLocationSharingActive: false,
     customAvatarUrl: null,
     walletBalanceInr: MOCK_WALLET_BALANCE_INR,
@@ -86,6 +90,7 @@ interface PassengerContextValue {
   savedLocations: readonly SavedLocationItem[];
   safetyReports: readonly PassengerSafetyIssueReport[];
   sosSession: PassengerSosSession | null;
+  resolvedSosSummary: ResolvedSosSummary | null;
   liveLocationSharingActive: boolean;
   customAvatarUrl: string | null;
   walletBalanceInr: number;
@@ -100,7 +105,7 @@ interface PassengerContextValue {
   getBookingByRequestId: (requestId: string) => PassengerBooking | null;
   requestRide: (
     ride: AvailableRide,
-    simulateFailure?: 'NETWORK' | 'NO_SEATS' | 'EXPIRED',
+    simulateFailure?: 'NETWORK' | 'NO_SEATS' | 'EXPIRED' | 'DRIVER_REJECTED',
   ) => Promise<{
     ok: boolean;
     booking?: PassengerBooking;
@@ -142,12 +147,13 @@ interface PassengerContextValue {
     locationLabel: string;
     locationSource: 'BROWSER_GPS' | 'UNAVAILABLE_DEMO';
   }) => Promise<PassengerSosSession>;
-  endSos: () => void;
+  endSos: () => ResolvedSosSummary | null;
 }
 
 const PassengerContext = createContext<PassengerContextValue | null>(null);
 
 export function PassengerProvider({ children }: { children: React.ReactNode }) {
+  const { emitAnimationEvent, showToast } = useAnimationController();
   const [state, setState] = useState<PersistedPassengerState>(
     createInitialPassengerState,
   );
@@ -183,6 +189,7 @@ export function PassengerProvider({ children }: { children: React.ReactNode }) {
               ? parsed.safetyReports
               : [],
             sosSession: parsed.sosSession ?? null,
+            resolvedSosSummary: parsed.resolvedSosSummary ?? null,
             liveLocationSharingActive: Boolean(parsed.liveLocationSharingActive),
             customAvatarUrl:
               typeof parsed.customAvatarUrl === 'string'
@@ -290,7 +297,7 @@ export function PassengerProvider({ children }: { children: React.ReactNode }) {
   const requestRide = useCallback(
     async (
       ride: AvailableRide,
-      simulateFailure?: 'NETWORK' | 'NO_SEATS' | 'EXPIRED',
+      simulateFailure?: 'NETWORK' | 'NO_SEATS' | 'EXPIRED' | 'DRIVER_REJECTED',
     ) => {
       const res = await passengerService.createRideRequest({
         ride,
@@ -311,6 +318,23 @@ export function PassengerProvider({ children }: { children: React.ReactNode }) {
               'We could not send your ride request. Please try again.',
           },
         }));
+
+        const isRejected = res.errorCode === 'DRIVER_REJECTED';
+        emitAnimationEvent({
+          eventId: `req-fail-${ride.id}-${Date.now()}`,
+          type: isRejected ? 'RIDE_REJECTED' : 'RIDE_REQUEST_FAILED',
+          title: isRejected ? 'Ride Request Declined' : 'Request Failed',
+          subtitle:
+            res.errorMessage ??
+            'The driver could not accept or receive your ride request.',
+          details: [
+            { label: 'Service', value: ride.serviceName },
+            { label: 'Route', value: ride.routeSummaryLabel },
+          ],
+          primaryActionLabel: isRejected ? 'Find Another Ride' : 'Review Failure Details',
+          autoDismissMs: 2800,
+        });
+
         return {
           ok: false,
           failedRequestId: failedReqId,
@@ -325,9 +349,26 @@ export function PassengerProvider({ children }: { children: React.ReactNode }) {
         bookings: [createdBooking, ...prev.bookings],
       }));
 
+      emitAnimationEvent({
+        eventId: `req-sent-${createdBooking.requestId}`,
+        type: 'RIDE_REQUEST_SENT',
+        title: 'Ride Request Sent',
+        subtitle:
+          'Waiting for driver acceptance. We will notify you as soon as they respond.',
+        details: [
+          { label: 'Shuttle', value: createdBooking.serviceName },
+          {
+            label: 'Route',
+            value: `${createdBooking.pickupName} → ${createdBooking.destinationName}`,
+          },
+        ],
+        primaryActionLabel: 'View Request Timeline',
+        autoDismissMs: 2400,
+      });
+
       return { ok: true, booking: createdBooking };
     },
-    [state.bookings, state.searchQuery],
+    [emitAnimationEvent, state.bookings, state.searchQuery],
   );
 
   const retryFailedRideRequest = useCallback(async () => {
@@ -349,29 +390,115 @@ export function PassengerProvider({ children }: { children: React.ReactNode }) {
 
   const advanceBookingStatus = useCallback(
     (bookingId: string, nextStatus: PassengerBookingStatus) => {
+      const target = state.bookings.find((b) => b.id === bookingId);
       setState((prev) => ({
         ...prev,
         bookings: prev.bookings.map((b) =>
           b.id === bookingId ? { ...b, status: nextStatus } : b,
         ),
       }));
+
+      if (!target) return;
+
+      if (nextStatus === 'DRIVER_ACCEPTED') {
+        emitAnimationEvent({
+          eventId: `ride-accepted-${bookingId}`,
+          type: 'RIDE_ACCEPTED',
+          title: 'Ride Accepted!',
+          subtitle: 'Your driver has accepted your ride request.',
+          serviceName: target.serviceName,
+          driverName: target.driverName,
+          driverRating: target.driverRating,
+          details: [
+            {
+              label: 'Route',
+              value: `${target.pickupName} → ${target.destinationName}`,
+            },
+            { label: 'Departure', value: target.departureTimeRangeLabel },
+          ],
+          primaryActionLabel: 'View Ride Status',
+          autoDismissMs: 3200,
+        });
+      } else if (nextStatus === 'DRIVER_ARRIVING') {
+        showToast({
+          tone: 'info',
+          title: 'Driver Arriving',
+          message: `${target.driverName} (${target.serviceName}) is approaching ${target.pickupName}.`,
+        });
+      } else if (nextStatus === 'IN_PROGRESS') {
+        emitAnimationEvent({
+          eventId: `trip-started-${bookingId}`,
+          type: 'TRIP_STARTED',
+          title: 'Your Trip Has Started!',
+          subtitle: `En route from ${target.pickupName} to ${target.destinationName}.`,
+          details: [
+            { label: 'Shuttle', value: target.serviceName },
+            { label: 'Est. Duration', value: `${target.durationMin} min` },
+          ],
+          primaryActionLabel: 'Open Live Tracking',
+          autoDismissMs: 2600,
+        });
+      } else if (nextStatus === 'COMPLETED') {
+        emitAnimationEvent({
+          eventId: `trip-completed-${bookingId}`,
+          type: 'TRIP_COMPLETED',
+          title: 'Trip Completed!',
+          subtitle: `You arrived safely at ${target.destinationName}.`,
+          details: [
+            { label: 'Duration', value: `${target.durationMin} min` },
+            { label: 'Distance', value: `${target.distanceKm} km` },
+            { label: 'Total Fare', value: `₹${target.fareBreakdown.totalInr.toFixed(2)}` },
+          ],
+          primaryActionLabel: 'Continue to Rate Your Ride',
+          autoDismissMs: 3200,
+        });
+      }
     },
-    [],
+    [emitAnimationEvent, showToast, state.bookings],
   );
 
-  const cancelBooking = useCallback((bookingId: string) => {
-    setState((prev) => ({
-      ...prev,
-      bookings: prev.bookings.map((b) =>
-        b.id === bookingId &&
-        (b.status === 'REQUEST_SENT' ||
-          b.status === 'DRIVER_ACCEPTED' ||
-          b.status === 'DRIVER_ARRIVING')
-          ? { ...b, status: 'CANCELLED' }
-          : b,
-      ),
-    }));
-  }, []);
+  const cancelBooking = useCallback(
+    (bookingId: string) => {
+      const target = state.bookings.find((b) => b.id === bookingId);
+      setState((prev) => ({
+        ...prev,
+        bookings: prev.bookings.map((b) =>
+          b.id === bookingId &&
+          (b.status === 'REQUEST_SENT' ||
+            b.status === 'DRIVER_ACCEPTED' ||
+            b.status === 'DRIVER_ARRIVING')
+            ? { ...b, status: 'CANCELLED' }
+            : b,
+        ),
+        notifications: target
+          ? [
+              {
+                id: `p-notif-cancel-${Date.now()}`,
+                category: 'RIDE_UPDATES',
+                group: 'TODAY',
+                iconKey: 'failed',
+                tone: 'red',
+                title: 'Ride Cancelled',
+                description: `Cancelled request for ${target.serviceName} (${target.pickupName} → ${target.destinationName}).`,
+                timeLabel: 'Just now',
+                read: false,
+                destinationHref: '/passenger/history',
+              },
+              ...prev.notifications,
+            ]
+          : prev.notifications,
+      }));
+
+      showToast({
+        tone: 'warning',
+        title: 'Ride Cancelled',
+        message: target
+          ? `${target.serviceName} request was cancelled cleanly.`
+          : 'Ride request cancelled.',
+      });
+    },
+    [showToast, state.bookings],
+  );
 
   const processBookingPayment = useCallback(
     async (
@@ -425,9 +552,47 @@ export function PassengerProvider({ children }: { children: React.ReactNode }) {
         }),
       }));
 
+      if (result.ok && result.status === 'PAID') {
+        emitAnimationEvent({
+          eventId: `pay-success-${bookingId}-${result.transactionId}`,
+          type: 'PAYMENT_SUCCESS',
+          title: 'Payment Successful!',
+          subtitle: 'Your campus shuttle booking payment is verified.',
+          amountInr: target.fareBreakdown.totalInr,
+          details: [
+            { label: 'Payment Method', value: result.paymentMethodLabel ?? method },
+            { label: 'Transaction ID', value: result.transactionId ?? 'VERIFIED' },
+            { label: 'Ride', value: `${target.serviceName} (${target.pickupName} → ${target.destinationName})` },
+            { label: 'Date', value: target.dateLabel },
+          ],
+          primaryActionLabel: 'View Ride Pass',
+          autoDismissMs: 2800,
+        });
+      } else if (result.status === 'FAILED') {
+        emitAnimationEvent({
+          eventId: `pay-fail-${bookingId}-${Date.now()}`,
+          type: 'PAYMENT_FAILED',
+          title: 'Payment Failed',
+          subtitle:
+            result.errorMessage ?? 'Payment authorization could not be completed.',
+          details: [
+            { label: 'Amount Due', value: `₹${target.fareBreakdown.totalInr.toFixed(2)}` },
+            { label: 'Selected Method', value: method },
+          ],
+          primaryActionLabel: 'Try Again or Change Method',
+          autoDismissMs: 3200,
+        });
+      } else if (result.status === 'PENDING') {
+        showToast({
+          tone: 'warning',
+          title: 'Payment Pending',
+          message: 'Awaiting payment gateway confirmation.',
+        });
+      }
+
       return result;
     },
-    [state.bookings, state.walletBalanceInr],
+    [emitAnimationEvent, showToast, state.bookings, state.walletBalanceInr],
   );
 
   const submitReview = useCallback(
@@ -566,9 +731,17 @@ export function PassengerProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
-  const setCustomAvatarUrl = useCallback((url: string | null) => {
-    setState((prev) => ({ ...prev, customAvatarUrl: url }));
-  }, []);
+  const setCustomAvatarUrl = useCallback(
+    (url: string | null) => {
+      setState((prev) => ({ ...prev, customAvatarUrl: url }));
+      showToast({
+        tone: 'success',
+        title: 'Profile Updated',
+        message: 'Student profile photo updated for this session.',
+      });
+    },
+    [showToast],
+  );
 
   const toggleLiveLocationSharing = useCallback((next?: boolean) => {
     setState((prev) => ({
@@ -622,6 +795,7 @@ export function PassengerProvider({ children }: { children: React.ReactNode }) {
       setState((prev) => ({
         ...prev,
         sosSession: res.session,
+        resolvedSosSummary: null,
         liveLocationSharingActive: true,
         notifications: [
           {
@@ -640,18 +814,81 @@ export function PassengerProvider({ children }: { children: React.ReactNode }) {
         ],
       }));
 
+      emitAnimationEvent({
+        eventId: `sos-active-${res.session.sosId}`,
+        type: 'SOS_ACTIVATED',
+        title: 'SOS Activated!',
+        subtitle:
+          'Emergency location workflow initialized. Prototype mode: dial 112 directly in a real emergency.',
+        timelineSteps: res.session.events.map((e) => ({
+          title: e.title,
+          timestampLabel: e.timestampLabel,
+          done: e.completed,
+        })),
+        primaryActionLabel: 'Open SOS Active Map',
+        autoDismissMs: 2600,
+      });
+
       return res.session;
     },
-    [state.bookings],
+    [emitAnimationEvent, state.bookings],
   );
 
-  const endSos = useCallback(() => {
+  const endSos = useCallback((): ResolvedSosSummary | null => {
+    const active = state.sosSession;
+    if (!active) {
+      setState((prev) => ({
+        ...prev,
+        sosSession: null,
+        liveLocationSharingActive: false,
+      }));
+      return null;
+    }
+
+    const elapsedMins = Math.max(
+      1,
+      Math.round((Date.now() - active.startedAtMs) / 60000),
+    );
+    const triggeredAtLabel = new Date(active.startedAtMs).toLocaleString([], {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+
+    const summary: ResolvedSosSummary = {
+      sosId: active.sosId,
+      triggeredAtLabel,
+      durationLabel: `${elapsedMins} min`,
+      locationLabel: active.locationLabel,
+      contactsNotifiedCount: active.contactsNotifiedCount,
+      driverName: active.driverName ?? 'Amit Yadav',
+      supportTeamLabel: 'Ishaara Support',
+    };
+
     setState((prev) => ({
       ...prev,
       sosSession: null,
+      resolvedSosSummary: summary,
       liveLocationSharingActive: false,
     }));
-  }, []);
+
+    emitAnimationEvent({
+      eventId: `sos-resolved-${active.sosId}`,
+      type: 'SOS_RESOLVED',
+      title: 'SOS Resolved',
+      subtitle: "We're glad you're safe. Your live location is no longer being shared.",
+      details: [
+        { label: 'Duration', value: summary.durationLabel },
+        { label: 'Location', value: summary.locationLabel },
+        { label: 'Contacts Informed', value: `${summary.contactsNotifiedCount} contacts` },
+      ],
+      primaryActionLabel: 'View SOS Resolution Summary',
+      autoDismissMs: 2400,
+    });
+
+    return summary;
+  }, [emitAnimationEvent, state.sosSession]);
 
   const value = useMemo<PassengerContextValue>(
     () => ({
@@ -666,6 +903,7 @@ export function PassengerProvider({ children }: { children: React.ReactNode }) {
       savedLocations: state.savedLocations,
       safetyReports: state.safetyReports,
       sosSession: state.sosSession,
+      resolvedSosSummary: state.resolvedSosSummary,
       liveLocationSharingActive: state.liveLocationSharingActive,
       customAvatarUrl: state.customAvatarUrl,
       walletBalanceInr: state.walletBalanceInr,
@@ -704,6 +942,7 @@ export function PassengerProvider({ children }: { children: React.ReactNode }) {
       state.savedLocations,
       state.safetyReports,
       state.sosSession,
+      state.resolvedSosSummary,
       state.liveLocationSharingActive,
       state.customAvatarUrl,
       state.walletBalanceInr,

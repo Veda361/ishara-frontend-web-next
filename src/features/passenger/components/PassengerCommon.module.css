@@ -221,3 +221,19 @@
   font-weight: 600;
 }
 
+.primaryCta:active:not(:disabled),
+.outlineCta:active:not(:disabled),
+.dangerOutlineCta:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .primaryCta,
+  .outlineCta,
+  .dangerOutlineCta,
+  .segmentBtn {
+    transition: none !important;
+    transform: none !important;
+  }
+}
+

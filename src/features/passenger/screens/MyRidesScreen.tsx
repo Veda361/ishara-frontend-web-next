@@ -255,9 +255,10 @@ export function MyRidesScreen() {
                   onRequestCancel={setCancelTarget}
                   onContactDriver={setContactTarget}
                   onOpenSafety={handleOpenSafety}
-                  onCompleteDemoRide={(id) => {
-                    advanceBookingStatus(id, 'COMPLETED');
-                    setTab('PAST');
+                  onAdvanceDemoStatus={(id, nextStatus) => {
+                    advanceBookingStatus(id, nextStatus);
+                    if (nextStatus === 'IN_PROGRESS') setTab('ONGOING');
+                    if (nextStatus === 'COMPLETED') setTab('PAST');
                   }}
                 />
               ))}

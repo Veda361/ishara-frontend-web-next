@@ -45,7 +45,7 @@ export function RideDetailsScreen({ rideId }: { rideId: string }) {
   const [submitting, setSubmitting] = useState(false);
   const [shareNote, setShareNote] = useState<string | null>(null);
   const [failureSimulation, setFailureSimulation] = useState<
-    'NONE' | 'NETWORK' | 'NO_SEATS' | 'EXPIRED'
+    'NONE' | 'NETWORK' | 'NO_SEATS' | 'EXPIRED' | 'DRIVER_REJECTED'
   >('NONE');
 
   if (!guard.authorized) {
@@ -471,6 +471,7 @@ export function RideDetailsScreen({ rideId }: { rideId: string }) {
               {(
                 [
                   ['NONE', 'Normal Send'],
+                  ['DRIVER_REJECTED', 'Simulate Driver Rejection'],
                   ['NETWORK', 'Simulate Network Failure'],
                   ['NO_SEATS', 'Simulate Full Bus'],
                   ['EXPIRED', 'Simulate Expired Ride'],

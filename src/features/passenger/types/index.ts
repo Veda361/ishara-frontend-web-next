@@ -256,4 +256,14 @@ export interface PassengerSosSession {
   events: readonly SosTimelineStepItem[];
 }
 
+export interface ResolvedSosSummary {
+  sosId: string;
+  triggeredAtLabel: string;
+  durationLabel: string;
+  locationLabel: string;
+  contactsNotifiedCount: number;
+  driverName: string;
+  supportTeamLabel: string;
+}
+
 

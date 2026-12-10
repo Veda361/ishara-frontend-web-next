@@ -123,7 +123,10 @@ interface MyRideCardProps {
   onRequestCancel: (booking: PassengerBooking) => void;
   onContactDriver: (booking: PassengerBooking) => void;
   onOpenSafety: (booking: PassengerBooking) => void;
-  onCompleteDemoRide: (bookingId: string) => void;
+  onAdvanceDemoStatus: (
+    bookingId: string,
+    status: PassengerBookingStatus,
+  ) => void;
 }
 
 export function MyRideCard({
@@ -132,7 +135,7 @@ export function MyRideCard({
   onRequestCancel,
   onContactDriver,
   onOpenSafety,
-  onCompleteDemoRide,
+  onAdvanceDemoStatus,
 }: MyRideCardProps) {
   const isPending = booking.status === 'REQUEST_SENT';
   const isCompleted = booking.status === 'COMPLETED';
@@ -309,10 +312,40 @@ export function MyRideCard({
           </button>
         ) : null}
 
+        {isPending ? (
+          <button
+            type="button"
+            onClick={() => onAdvanceDemoStatus(booking.id, 'DRIVER_ACCEPTED')}
+            className={commonStyles.outlineCta}
+          >
+            Simulate Accept
+          </button>
+        ) : null}
+
+        {booking.status === 'DRIVER_ACCEPTED' ? (
+          <button
+            type="button"
+            onClick={() => onAdvanceDemoStatus(booking.id, 'DRIVER_ARRIVING')}
+            className={commonStyles.outlineCta}
+          >
+            Simulate Arriving
+          </button>
+        ) : null}
+
+        {booking.status === 'DRIVER_ARRIVING' ? (
+          <button
+            type="button"
+            onClick={() => onAdvanceDemoStatus(booking.id, 'IN_PROGRESS')}
+            className={commonStyles.outlineCta}
+          >
+            Start Demo Trip
+          </button>
+        ) : null}
+
         {booking.status === 'IN_PROGRESS' ? (
           <button
             type="button"
-            onClick={() => onCompleteDemoRide(booking.id)}
+            onClick={() => onAdvanceDemoStatus(booking.id, 'COMPLETED')}
             className={commonStyles.outlineCta}
           >
             Mark Completed (Demo)
