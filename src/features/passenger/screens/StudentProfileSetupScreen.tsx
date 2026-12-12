@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import {
@@ -40,18 +40,33 @@ export function StudentProfileSetupScreen() {
     minStep: 'OTP_VERIFIED',
     requiredRole: 'PASSENGER',
   });
-  const { state, saveCompletedProfile } = useAuthSession();
+  const {
+    state,
+    user,
+    passengerProfile,
+    refreshServerSession,
+    saveCompletedProfile,
+  } = useAuthSession();
 
   const initialPhoneDigits = normalizeIndianPhoneDigits(
-    state.profile?.phoneNumber ?? state.verifiedPhoneNumber ?? '9876543210',
+    user?.phoneNumber ??
+      state.profile?.phoneNumber ??
+      state.verifiedPhoneNumber ??
+      '',
   );
 
   const [fullName, setFullName] = useState(
-    state.profile?.fullName ?? state.googleName ?? '',
+    user?.name && !/^User \d{4}$/.test(user.name.trim())
+      ? user.name
+      : (state.profile?.fullName ?? state.googleName ?? ''),
   );
   const [phoneDigits, setPhoneDigits] = useState(initialPhoneDigits);
   const [phoneVerified, setPhoneVerified] = useState(
-    Boolean(state.verifiedPhoneNumber || state.profile?.phoneVerified),
+    Boolean(
+      user?.phoneNumberVerified ||
+        state.verifiedPhoneNumber ||
+        state.profile?.phoneVerified,
+    ),
   );
   const [otpPanelOpen, setOtpPanelOpen] = useState(false);
   const [otpCode, setOtpCode] = useState('');
@@ -59,19 +74,69 @@ export function StudentProfileSetupScreen() {
   const [otpBusy, setOtpBusy] = useState(false);
   const [otpMessage, setOtpMessage] = useState<string | null>(null);
 
+  const serverCampus =
+    typeof passengerProfile?.preferences?.campus === 'string'
+      ? passengerProfile.preferences.campus
+      : undefined;
+  const serverStudentId =
+    typeof passengerProfile?.preferences?.studentId === 'string'
+      ? passengerProfile.preferences.studentId
+      : undefined;
+
   const [campus, setCampus] = useState(
-    state.profile?.campus ?? CAMPUS_OPTIONS[0],
+    serverCampus ?? state.profile?.campus ?? CAMPUS_OPTIONS[0],
   );
   const [campusSearchOpen, setCampusSearchOpen] = useState(false);
   const [campusSearchText, setCampusSearchText] = useState('');
 
-  const [studentId, setStudentId] = useState(state.profile?.studentId ?? '');
+  const [studentId, setStudentId] = useState(
+    serverStudentId ?? state.profile?.studentId ?? '',
+  );
   const [emergencyContactName, setEmergencyContactName] = useState(
-    state.profile?.emergencyContactName ?? '',
+    passengerProfile?.emergencyContactName ??
+      state.profile?.emergencyContactName ??
+      '',
   );
   const [emergencyContact, setEmergencyContact] = useState(
-    state.profile?.emergencyContact ?? '',
+    passengerProfile?.emergencyContactPhone
+      ? normalizeIndianPhoneDigits(passengerProfile.emergencyContactPhone)
+      : (state.profile?.emergencyContact ?? ''),
   );
+
+  const hydratedServerValuesRef = useRef(false);
+  useEffect(() => {
+    if (hydratedServerValuesRef.current || !user) return;
+    hydratedServerValuesRef.current = true;
+    if (!fullName && user.name && !/^User \d{4}$/.test(user.name.trim())) {
+      setFullName(user.name);
+    }
+    if (!phoneDigits && user.phoneNumber) {
+      setPhoneDigits(normalizeIndianPhoneDigits(user.phoneNumber));
+    }
+    if (user.phoneNumberVerified) {
+      setPhoneVerified(true);
+    }
+    if (serverCampus) setCampus(serverCampus);
+    if (!studentId && serverStudentId) setStudentId(serverStudentId);
+    if (!emergencyContactName && passengerProfile?.emergencyContactName) {
+      setEmergencyContactName(passengerProfile.emergencyContactName);
+    }
+    if (!emergencyContact && passengerProfile?.emergencyContactPhone) {
+      setEmergencyContact(
+        normalizeIndianPhoneDigits(passengerProfile.emergencyContactPhone),
+      );
+    }
+  }, [
+    emergencyContact,
+    emergencyContactName,
+    fullName,
+    passengerProfile,
+    phoneDigits,
+    serverCampus,
+    serverStudentId,
+    studentId,
+    user,
+  ]);
 
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
@@ -103,7 +168,7 @@ export function StudentProfileSetupScreen() {
     setOtpChallengeId(res.data.challengeId);
     setOtpPanelOpen(true);
     setOtpMessage(
-      `Mock OTP issued for ${res.data.maskedPhoneNumber}. Enter any 6 digits (except 000000).`,
+      `Verification code sent to ${res.data.maskedPhoneNumber}.`,
     );
   };
 
@@ -151,11 +216,18 @@ export function StudentProfileSetupScreen() {
       return;
     }
 
+    if (submitting) return;
     setFieldErrors({});
     setSubmitting(true);
 
-    const res = await authService.submitProfileSetup(validation.data);
+    const res = await authService.submitProfileSetup(
+      validation.data,
+      passengerProfile?.preferences,
+    );
     if (!res.ok || !res.data) {
+      if (res.fieldErrors && Object.keys(res.fieldErrors).length > 0) {
+        setFieldErrors(res.fieldErrors);
+      }
       setFormError(
         res.error ?? 'Could not save your student profile. Please try again.',
       );
@@ -163,7 +235,21 @@ export function StudentProfileSetupScreen() {
       return;
     }
 
-    saveCompletedProfile(res.data);
+    if (res.data.passengerProfile && !res.data.passengerProfile.isProfileCompleted) {
+      setFormError(
+        'Emergency contact name and phone number are required to complete your passenger profile.',
+      );
+      setSubmitting(false);
+      return;
+    }
+
+    saveCompletedProfile(res.data, {
+      ...(res.data.user ? { user: res.data.user } : {}),
+      ...(res.data.passengerProfile
+        ? { passengerProfile: res.data.passengerProfile }
+        : {}),
+    });
+    void refreshServerSession();
     showToast({
       tone: 'success',
       title: 'Profile Updated',
@@ -377,7 +463,7 @@ export function StudentProfileSetupScreen() {
                   htmlFor="inline-student-otp"
                   style={{ fontSize: '0.78rem', fontWeight: 700, color: '#343a59' }}
                 >
-                  Enter 6-digit OTP code (mock)
+                  Enter 6-digit OTP code
                 </label>
                 <div style={{ display: 'flex', gap: '8px' }}>
                   <input
@@ -538,7 +624,7 @@ export function StudentProfileSetupScreen() {
             ) : null}
           </div>
 
-          {/* 6. Emergency Contact Name & Phone (Optional) */}
+          {/* 6. Emergency Contact Name & Phone */}
           <div>
             <div
               className={`${styles.fieldCard} ${fieldErrors.emergencyContactName ? styles.fieldCardError : ''}`}
@@ -551,15 +637,25 @@ export function StudentProfileSetupScreen() {
                   htmlFor="student-emergency-name"
                   className={styles.fieldLabel}
                 >
-                  Emergency Contact Name (Optional)
+                  Emergency Contact Name *
                 </label>
                 <input
                   id="student-emergency-name"
                   type="text"
                   value={emergencyContactName}
-                  onChange={(e) => setEmergencyContactName(e.target.value)}
+                  onChange={(e) => {
+                    setEmergencyContactName(e.target.value);
+                    if (fieldErrors.emergencyContactName) {
+                      setFieldErrors((p) => {
+                        const next = { ...p };
+                        delete next.emergencyContactName;
+                        return next;
+                      });
+                    }
+                  }}
                   placeholder="e.g. Rajesh Sharma"
                   className={styles.input}
+                  required
                 />
               </div>
             </div>
@@ -582,15 +678,25 @@ export function StudentProfileSetupScreen() {
                   htmlFor="student-emergency-phone"
                   className={styles.fieldLabel}
                 >
-                  Emergency Contact Number (Optional)
+                  Emergency Contact Number *
                 </label>
                 <input
                   id="student-emergency-phone"
                   type="tel"
                   value={emergencyContact}
-                  onChange={(e) => setEmergencyContact(e.target.value)}
+                  onChange={(e) => {
+                    setEmergencyContact(e.target.value);
+                    if (fieldErrors.emergencyContact) {
+                      setFieldErrors((p) => {
+                        const next = { ...p };
+                        delete next.emergencyContact;
+                        return next;
+                      });
+                    }
+                  }}
                   placeholder="+91 91234 56789"
                   className={styles.input}
+                  required
                 />
               </div>
             </div>

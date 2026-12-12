@@ -4,6 +4,9 @@ export const APP_CONFIG = {
   secondaryTagline: 'Safe. Reliable. Together.',
   description:
     'Unified campus shuttle and shared commute platform connecting students, faculty, and verified bus & auto operators across campus routes.',
-  authMode: 'mock-development' as const,
+  authMode:
+    process.env.NEXT_PUBLIC_ENABLE_MOCK_AUTH === 'true' && process.env.NODE_ENV !== 'production'
+      ? ('mock-development' as const)
+      : ('better-auth' as const),
+  apiBaseUrl: process.env.NEXT_PUBLIC_API_BASE_URL ?? 'http://localhost:3001',
 } as const;
-

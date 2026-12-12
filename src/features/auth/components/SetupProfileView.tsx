@@ -24,10 +24,7 @@ import { StepIndicator } from '@/components/ui/StepIndicator';
 import { APP_ROUTES } from '@/config/routes';
 import { useAuthGuard } from '@/features/auth/hooks/useAuthGuard';
 import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
-import {
-  formatIndianPhoneDisplay,
-  validateProfileSetup,
-} from '@/features/auth/schemas/authSchemas';
+import { validateProfileSetup } from '@/features/auth/schemas/authSchemas';
 import { authService } from '@/features/auth/services/authService';
 import { CAMPUS_OPTIONS } from '@/lib/constants';
 import type { AccountRole } from '@/types/auth';
@@ -36,12 +33,12 @@ import styles from './SetupProfileView.module.css';
 export function SetupProfileView() {
   const router = useRouter();
   const guard = useAuthGuard({ minStep: 'OTP_VERIFIED' });
-  const { state, setIntendedRole, saveCompletedProfile } = useAuthSession();
+  const { state, passengerProfile, setIntendedRole, saveCompletedProfile } = useAuthSession();
 
   const verifiedPhone =
     state.verifiedPhoneNumber ??
     state.otpChallenge?.phoneNumber ??
-    formatIndianPhoneDisplay('9876543210');
+    '';
 
   const [fullName, setFullName] = useState(state.profile?.fullName ?? '');
   const [role, setRole] = useState<AccountRole>(
@@ -51,6 +48,9 @@ export function SetupProfileView() {
     state.profile?.campus ?? CAMPUS_OPTIONS[0],
   );
   const [studentId, setStudentId] = useState(state.profile?.studentId ?? '');
+  const [emergencyContactName, setEmergencyContactName] = useState(
+    state.profile?.emergencyContactName ?? '',
+  );
   const [emergencyContact, setEmergencyContact] = useState(
     state.profile?.emergencyContact ?? '',
   );
@@ -83,6 +83,7 @@ export function SetupProfileView() {
       role,
       campus,
       studentId,
+      emergencyContactName,
       emergencyContact,
     });
 
@@ -95,14 +96,25 @@ export function SetupProfileView() {
     setFieldErrors({});
     setIsSubmitting(true);
 
-    const res = await authService.submitProfileSetup(validation.data);
+    const res = await authService.submitProfileSetup(
+      validation.data,
+      passengerProfile?.preferences,
+    );
     if (!res.ok || !res.data) {
+      if (res.fieldErrors && Object.keys(res.fieldErrors).length > 0) {
+        setFieldErrors(res.fieldErrors);
+      }
       setFormError(res.error ?? 'Unable to save profile details.');
       setIsSubmitting(false);
       return;
     }
 
-    saveCompletedProfile(res.data);
+    saveCompletedProfile(res.data, {
+      ...(res.data.user ? { user: res.data.user } : {}),
+      ...(res.data.passengerProfile
+        ? { passengerProfile: res.data.passengerProfile }
+        : {}),
+    });
 
     if (res.data.role === 'DRIVER_CONDUCTOR') {
       router.push(APP_ROUTES.driver.onboarding);
@@ -298,8 +310,38 @@ export function SetupProfileView() {
           ) : null}
 
           <ProfileFieldCard
+            htmlFor="profile-emergency-name"
+            label={
+              role === 'PASSENGER'
+                ? 'Emergency Contact Name *'
+                : 'Emergency Contact Name (Optional)'
+            }
+            icon={User}
+            error={fieldErrors.emergencyContactName}
+          >
+            <input
+              id="profile-emergency-name"
+              type="text"
+              placeholder="e.g. Rajesh Sharma"
+              value={emergencyContactName}
+              disabled={isSubmitting}
+              onChange={(e) => {
+                setEmergencyContactName(e.target.value);
+                if (fieldErrors.emergencyContactName) {
+                  setFieldErrors((prev) => ({ ...prev, emergencyContactName: '' }));
+                }
+              }}
+              className={styles.textInput}
+            />
+          </ProfileFieldCard>
+
+          <ProfileFieldCard
             htmlFor="profile-emergency"
-            label="Emergency Contact (Optional)"
+            label={
+              role === 'PASSENGER'
+                ? 'Emergency Contact Number *'
+                : 'Emergency Contact (Optional)'
+            }
             icon={ShieldAlert}
             error={fieldErrors.emergencyContact}
           >

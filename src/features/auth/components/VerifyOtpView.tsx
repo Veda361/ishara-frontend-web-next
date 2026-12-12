@@ -83,8 +83,20 @@ export function VerifyOtpView() {
       return;
     }
 
-    markOtpVerified(res.data.verifiedPhoneNumber);
-    router.push(state.postOtpRoute ?? APP_ROUTES.auth.setupProfile);
+    markOtpVerified(res.data.verifiedPhoneNumber, res.data.serverSession);
+    if (state.postOtpRoute) {
+      router.push(state.postOtpRoute);
+      return;
+    }
+    if (res.data.serverSession?.profileComplete) {
+      router.push(
+        res.data.serverSession.role === 'DRIVER_CONDUCTOR'
+          ? APP_ROUTES.driver.dashboard
+          : APP_ROUTES.passenger.dashboard,
+      );
+      return;
+    }
+    router.push(APP_ROUTES.auth.setupProfile);
   };
 
   const handleResend = async () => {
@@ -103,7 +115,7 @@ export function VerifyOtpView() {
 
     updateOtpChallenge(res.data);
     setOtpValue('');
-    setStatusMessage('A new 6-digit mock verification code has been issued.');
+    setStatusMessage('A new 6-digit verification code has been requested.');
     setIsResending(false);
   };
 
@@ -194,8 +206,7 @@ export function VerifyOtpView() {
         </div>
 
         <p className={styles.mockHint}>
-          Development mock verification: enter any 6 digits (use <code>000000</code> to
-          test invalid-code handling).
+          Enter the 6-digit verification code dispatched for your session.
         </p>
       </form>
     </AuthLayout>

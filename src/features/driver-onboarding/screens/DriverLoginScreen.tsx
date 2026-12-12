@@ -12,6 +12,7 @@ import { ErrorMessage } from '@/components/ui/ErrorMessage';
 import { LoadingState } from '@/components/ui/LoadingState';
 import { APP_ROUTES } from '@/config/routes';
 import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
+import { sanitizeInternalNextPath } from '@/features/auth/utils/routeDecision';
 import {
   normalizeIndianPhoneDigits,
   validateEmailInput,
@@ -47,8 +48,13 @@ function GoogleGlyph() {
   );
 }
 
-export function DriverLoginScreen() {
+export interface DriverLoginScreenProps {
+  nextPath?: string;
+}
+
+export function DriverLoginScreen({ nextPath }: DriverLoginScreenProps = {}) {
   const router = useRouter();
+  const safeNext = sanitizeInternalNextPath(nextPath);
   const { setIntendedRole, beginOtpChallenge, completeDirectDriverAuth } =
     useAuthSession();
 
@@ -73,17 +79,21 @@ export function DriverLoginScreen() {
     setSubmitting('google');
     setIntendedRole('DRIVER_CONDUCTOR');
 
-    const res = await authService.startGoogleSignIn('DRIVER_CONDUCTOR');
+    const res = await authService.startGoogleSignIn('DRIVER_CONDUCTOR', safeNext);
     if (!res.ok || !res.data) {
       setFormError(res.error ?? 'Google authentication failed. Please try again.');
       setSubmitting(null);
       return;
     }
 
-    // Preserve explicit mock boundary: Google adapter still requires mobile OTP if unverified
+    if (res.data.redirectUrl && typeof window !== 'undefined') {
+      window.location.assign(res.data.redirectUrl);
+      return;
+    }
+
     if (res.data.requiresPhoneVerification) {
       setInfoNotice(
-        `Mock Google identity (${res.data.email}) ready. Confirm or enter your mobile number below to verify via OTP.`,
+        `Google identity (${res.data.email}) ready. Confirm or enter your mobile number below to verify via OTP.`,
       );
       setActiveTab('mobile');
       setMobileDigits(res.data.suggestedPhoneDigits);
@@ -92,10 +102,10 @@ export function DriverLoginScreen() {
     }
 
     completeDirectDriverAuth({
-      authMethod: 'GOOGLE_MOCK',
+      authMethod: 'GOOGLE',
       email: res.data.email,
     });
-    router.push(APP_ROUTES.driver.restoring);
+    router.push(safeNext ?? APP_ROUTES.driver.restoring);
   };
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -126,7 +136,7 @@ export function DriverLoginScreen() {
         challenge: res.data,
         authMethod: 'PHONE_OTP',
         intendedRole: 'DRIVER_CONDUCTOR',
-        postOtpRoute: APP_ROUTES.driver.restoring,
+        postOtpRoute: safeNext ?? APP_ROUTES.driver.restoring,
       });
 
       router.push(APP_ROUTES.auth.verifyOtp);
@@ -208,7 +218,7 @@ export function DriverLoginScreen() {
                 compact
                 label={
                   submitting === 'google'
-                    ? 'Connecting mock Google session...'
+                    ? 'Connecting Google sign-in...'
                     : submitting === 'mobile'
                       ? 'Sending 6-digit OTP...'
                       : 'Verifying email sign-in...'

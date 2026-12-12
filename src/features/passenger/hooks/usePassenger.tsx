@@ -105,7 +105,6 @@ interface PassengerContextValue {
   getBookingByRequestId: (requestId: string) => PassengerBooking | null;
   requestRide: (
     ride: AvailableRide,
-    simulateFailure?: 'NETWORK' | 'NO_SEATS' | 'EXPIRED' | 'DRIVER_REJECTED',
   ) => Promise<{
     ok: boolean;
     booking?: PassengerBooking;
@@ -125,7 +124,6 @@ interface PassengerContextValue {
   processBookingPayment: (
     bookingId: string,
     method: PaymentMethodOption,
-    simulateOutcome?: 'SUCCESS' | 'PENDING' | 'FAILED',
   ) => Promise<PaymentVerificationResult>;
   submitReview: (
     input: ReviewSubmissionInput,
@@ -295,15 +293,11 @@ export function PassengerProvider({ children }: { children: React.ReactNode }) {
   );
 
   const requestRide = useCallback(
-    async (
-      ride: AvailableRide,
-      simulateFailure?: 'NETWORK' | 'NO_SEATS' | 'EXPIRED' | 'DRIVER_REJECTED',
-    ) => {
+    async (ride: AvailableRide) => {
       const res = await passengerService.createRideRequest({
         ride,
         searchQuery: state.searchQuery,
         existingBookings: state.bookings,
-        simulateFailure,
       });
 
       if (!res.ok || !res.booking) {
@@ -504,7 +498,6 @@ export function PassengerProvider({ children }: { children: React.ReactNode }) {
     async (
       bookingId: string,
       method: PaymentMethodOption,
-      simulateOutcome?: 'SUCCESS' | 'PENDING' | 'FAILED',
     ): Promise<PaymentVerificationResult> => {
       const target = state.bookings.find((b) => b.id === bookingId);
       if (!target) {
@@ -522,7 +515,6 @@ export function PassengerProvider({ children }: { children: React.ReactNode }) {
         method,
         idempotencyKey,
         walletBalanceInr: state.walletBalanceInr,
-        simulateOutcome,
       });
 
       setState((prev) => ({

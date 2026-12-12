@@ -7,7 +7,12 @@ export const metadata: Metadata = {
     'Sign in to ISHAARA as a Driver or Conductor using Google, Mobile Number OTP, or Email.',
 };
 
-export default function DriverLoginPage() {
-  return <DriverLoginScreen />;
+interface DriverLoginPageProps {
+  searchParams: Promise<{ next?: string }>;
+}
+
+export default async function DriverLoginPage({ searchParams }: DriverLoginPageProps) {
+  const params = await searchParams;
+  return <DriverLoginScreen nextPath={params.next} />;
 }
 

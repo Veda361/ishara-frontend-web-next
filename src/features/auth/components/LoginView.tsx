@@ -13,6 +13,7 @@ import { FormField } from '@/components/ui/FormField';
 import { LoadingState } from '@/components/ui/LoadingState';
 import { APP_ROUTES } from '@/config/routes';
 import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
+import { sanitizeInternalNextPath } from '@/features/auth/utils/routeDecision';
 import {
   normalizeIndianPhoneDigits,
   validatePhoneInput,
@@ -23,6 +24,7 @@ import styles from './LoginView.module.css';
 
 export interface LoginViewProps {
   initialRole?: AccountRole;
+  nextPath?: string;
 }
 
 function GoogleIcon() {
@@ -48,8 +50,9 @@ function GoogleIcon() {
   );
 }
 
-export function LoginView({ initialRole }: LoginViewProps) {
+export function LoginView({ initialRole, nextPath }: LoginViewProps) {
   const router = useRouter();
+  const safeNext = sanitizeInternalNextPath(nextPath);
   const {
     state,
     setIntendedRole,
@@ -66,7 +69,7 @@ export function LoginView({ initialRole }: LoginViewProps) {
   }, [initialRole, setIntendedRole, state.intendedRole]);
 
   const [showPhoneForm, setShowPhoneForm] = useState(false);
-  const [phoneDigits, setPhoneDigits] = useState('9876543210');
+  const [phoneDigits, setPhoneDigits] = useState('');
   const [phoneError, setPhoneError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [googleNotice, setGoogleNotice] = useState<string | null>(null);
@@ -75,18 +78,21 @@ export function LoginView({ initialRole }: LoginViewProps) {
 
   const isBusy = submittingMode !== null;
 
-  const handleGoogleContinue = async (simulateReturningStudent = false) => {
+  const handleGoogleContinue = async () => {
     setFormError(null);
     setPhoneError(null);
     setGoogleNotice(null);
     setSubmittingMode('google');
 
-    const res = await authService.startGoogleSignIn(activeRole, {
-      simulateReturningStudent,
-    });
+    const res = await authService.startGoogleSignIn(activeRole, safeNext);
     if (!res.ok || !res.data) {
       setFormError(res.error ?? 'Unable to initialize Google sign-in.');
       setSubmittingMode(null);
+      return;
+    }
+
+    if (res.data.redirectUrl && typeof window !== 'undefined') {
+      window.location.assign(res.data.redirectUrl);
       return;
     }
 
@@ -110,7 +116,7 @@ export function LoginView({ initialRole }: LoginViewProps) {
 
     // Driver flow preserves phone OTP verification step
     setGoogleNotice(
-      `Development mock Google session (${res.data.email}) ready. Confirm your mobile number below to receive a verification code.`,
+      `Google session (${res.data.email}) ready. Confirm your mobile number below to verify via OTP.`,
     );
     setPhoneDigits(res.data.suggestedPhoneDigits);
     setShowPhoneForm(true);
@@ -144,13 +150,13 @@ export function LoginView({ initialRole }: LoginViewProps) {
 
     beginOtpChallenge({
       challenge: res.data,
-      authMethod: googleNotice ? 'GOOGLE_MOCK' : 'PHONE_OTP',
+      authMethod: googleNotice ? 'GOOGLE' : 'PHONE_OTP',
       intendedRole: activeRole,
-      googleEmail: googleNotice ? 'rohan.verma.dev@example.edu' : undefined,
       postOtpRoute:
-        activeRole === 'PASSENGER'
+        safeNext ??
+        (activeRole === 'PASSENGER'
           ? APP_ROUTES.passenger.setupProfile
-          : undefined,
+          : APP_ROUTES.driver.restoring),
     });
 
     router.push(APP_ROUTES.auth.verifyOtp);
@@ -230,7 +236,7 @@ export function LoginView({ initialRole }: LoginViewProps) {
             compact
             label={
               submittingMode === 'google'
-                ? 'Connecting mock Google session...'
+                ? 'Connecting Google sign-in...'
                 : 'Sending 6-digit verification code...'
             }
           />
@@ -241,32 +247,12 @@ export function LoginView({ initialRole }: LoginViewProps) {
             fullWidth
             size="lg"
             disabled={isBusy}
-            onClick={() => void handleGoogleContinue(false)}
+            onClick={() => void handleGoogleContinue()}
             className={styles.providerButton}
           >
             <GoogleIcon />
             <span>Continue with Google</span>
           </SecondaryButton>
-
-          {activeRole === 'PASSENGER' ? (
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() => void handleGoogleContinue(true)}
-              style={{
-                border: 0,
-                background: 'transparent',
-                color: 'var(--color-brand-primary)',
-                fontSize: '0.8125rem',
-                fontWeight: 600,
-                cursor: 'pointer',
-                textAlign: 'center',
-                padding: '2px 0',
-              }}
-            >
-              Demo: Sign in as Returning Student (Completed Profile) →
-            </button>
-          ) : null}
 
           <div className={styles.divider} role="separator" aria-label="or">
             <span className={styles.dividerLine} />
@@ -292,7 +278,7 @@ export function LoginView({ initialRole }: LoginViewProps) {
                 label="Mobile Number"
                 required
                 error={phoneError ?? undefined}
-                hint="Development mock adapter — no real SMS is dispatched."
+                hint="A 6-digit OTP code will be dispatched via Better Auth."
               >
                 <div className={styles.phoneInputGroup}>
                   <span className={styles.countryCode} aria-label="Country code +91">
@@ -346,10 +332,9 @@ export function LoginView({ initialRole }: LoginViewProps) {
           {showTerms ? (
             <div className={styles.termsPanel} role="region" aria-label="Terms and Privacy Policy summary">
               <p className={styles.termsPanelText}>
-                ISHAARA uses your mobile number and profile role solely to verify campus
-                commute access. In this frontend foundation phase, authentication runs
-                against an explicit development mock adapter and stores temporary
-                session state locally in your browser.
+                ISHAARA uses your mobile number and server-verified Better Auth session
+                solely to authorize campus commute access. Role permissions are always
+                enforced by the backend API.
               </p>
             </div>
           ) : null}

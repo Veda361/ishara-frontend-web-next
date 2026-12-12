@@ -111,9 +111,6 @@ export const passengerService = {
   async searchAvailableRides(
     query: RideSearchQuery,
     options?: {
-      simulateEmpty?: boolean;
-      simulateNetworkError?: boolean;
-      simulateServerError?: boolean;
       signal?: AbortSignal;
     },
   ): Promise<RideSearchResult> {
@@ -187,29 +184,7 @@ export const passengerService = {
       };
     }
 
-    if (options?.simulateNetworkError) {
-      return {
-        ok: false,
-        rides: [],
-        errorKind: 'NETWORK_ERROR',
-        errorMessage:
-          'Unable to reach ISHAARA ride search right now. Check your network connection and retry.',
-        isMock: true,
-      };
-    }
-
-    if (options?.simulateServerError) {
-      return {
-        ok: false,
-        rides: [],
-        errorKind: 'SERVER_ERROR',
-        errorMessage:
-          'Ride search service encountered an internal error (HTTP 503 demo simulation).',
-        isMock: true,
-      };
-    }
-
-    // Return deterministic empty state if forced or searching a route with zero matching corridor stops
+    // Return deterministic empty state when searching a route with zero matching corridor stops
     const matchesAnyKeyword = (text: string) => {
       const lower = text.toLowerCase();
       return (
@@ -223,9 +198,8 @@ export const passengerService = {
     };
 
     if (
-      options?.simulateEmpty ||
-      (!matchesAnyKeyword(query.pickupName) &&
-        !matchesAnyKeyword(query.destinationName))
+      !matchesAnyKeyword(query.pickupName) &&
+      !matchesAnyKeyword(query.destinationName)
     ) {
       return {
         ok: true,
@@ -246,7 +220,6 @@ export const passengerService = {
     ride: AvailableRide;
     searchQuery: RideSearchQuery;
     existingBookings: readonly PassengerBooking[];
-    simulateFailure?: 'NETWORK' | 'NO_SEATS' | 'EXPIRED' | 'DRIVER_REJECTED';
   }): Promise<{
     ok: boolean;
     booking?: PassengerBooking;
@@ -288,43 +261,6 @@ export const passengerService = {
     }
 
     await delay(460);
-
-    if (params.simulateFailure === 'NETWORK') {
-      return {
-        ok: false,
-        errorCode: 'NETWORK_ERROR',
-        errorMessage:
-          'Please check your internet connection and try again. If the problem persists, contact support.',
-        isMock: true,
-      };
-    }
-    if (params.simulateFailure === 'NO_SEATS') {
-      return {
-        ok: false,
-        errorCode: 'NO_SEATS',
-        errorMessage:
-          'All remaining seats on this vehicle were just booked by other commuters.',
-        isMock: true,
-      };
-    }
-    if (params.simulateFailure === 'EXPIRED') {
-      return {
-        ok: false,
-        errorCode: 'EXPIRED_RIDE',
-        errorMessage:
-          'This shuttle departure window has already passed. Search for the next departure.',
-        isMock: true,
-      };
-    }
-    if (params.simulateFailure === 'DRIVER_REJECTED') {
-      return {
-        ok: false,
-        errorCode: 'DRIVER_REJECTED',
-        errorMessage:
-          'The driver could not accept your request due to route capacity.',
-        isMock: true,
-      };
-    }
 
     const nowTs = Date.now();
     const requestId = `req-${String(nowTs).slice(-6)}`;
@@ -372,7 +308,6 @@ export const passengerService = {
     method: PaymentMethodOption;
     idempotencyKey: string;
     walletBalanceInr: number;
-    simulateOutcome?: 'SUCCESS' | 'PENDING' | 'FAILED';
   }): Promise<PaymentVerificationResult> {
     if (params.booking.paymentStatus === 'PAID') {
       return {
@@ -396,26 +331,6 @@ export const passengerService = {
     }
 
     await delay(500);
-
-    if (params.simulateOutcome === 'PENDING') {
-      return {
-        ok: false,
-        status: 'PENDING',
-        errorMessage:
-          'Payment confirmation is still pending from your provider. Do not retry immediately; check status below.',
-        isMock: true,
-      };
-    }
-
-    if (params.simulateOutcome === 'FAILED') {
-      return {
-        ok: false,
-        status: 'FAILED',
-        errorMessage:
-          'Payment authorization failed or was cancelled. No charge was recorded (Demo simulation).',
-        isMock: true,
-      };
-    }
 
     const methodLabels: Record<PaymentMethodOption, string> = {
       UPI: 'UPI (PhonePe)',

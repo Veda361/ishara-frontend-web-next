@@ -44,9 +44,6 @@ export function RideDetailsScreen({ rideId }: { rideId: string }) {
   const [galleryIndex, setGalleryIndex] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [shareNote, setShareNote] = useState<string | null>(null);
-  const [failureSimulation, setFailureSimulation] = useState<
-    'NONE' | 'NETWORK' | 'NO_SEATS' | 'EXPIRED' | 'DRIVER_REJECTED'
-  >('NONE');
 
   if (!guard.authorized) {
     return <AuthRouteGate guard={guard} targetName="Ride Details" />;
@@ -87,10 +84,7 @@ export function RideDetailsScreen({ rideId }: { rideId: string }) {
   const handleRequestRide = async () => {
     if (submitting || !eligibleToRequest) return;
     setSubmitting(true);
-    const res = await requestRide(
-      ride,
-      failureSimulation === 'NONE' ? undefined : failureSimulation,
-    );
+    const res = await requestRide(ride);
     setSubmitting(false);
 
     if (!res.ok || !res.booking) {
@@ -449,54 +443,6 @@ export function RideDetailsScreen({ rideId }: { rideId: string }) {
               compact
             />
           </section>
-
-          {/* Optional Failure Mode Switcher for Testing Screen 11 */}
-          <div
-            style={{
-              padding: '10px 14px',
-              borderRadius: '14px',
-              backgroundColor: '#ffffff',
-              border: '1px dashed #d5d9f2',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: '10px',
-              flexWrap: 'wrap',
-              fontSize: '0.78rem',
-              color: '#777b9b',
-            }}
-          >
-            <span>Request Outcome Preview (Mock QA):</span>
-            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-              {(
-                [
-                  ['NONE', 'Normal Send'],
-                  ['DRIVER_REJECTED', 'Simulate Driver Rejection'],
-                  ['NETWORK', 'Simulate Network Failure'],
-                  ['NO_SEATS', 'Simulate Full Bus'],
-                  ['EXPIRED', 'Simulate Expired Ride'],
-                ] as const
-              ).map(([mode, label]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setFailureSimulation(mode)}
-                  style={{
-                    padding: '4px 10px',
-                    borderRadius: '999px',
-                    border: '1px solid #d5dafc',
-                    backgroundColor:
-                      failureSimulation === mode ? '#4035f5' : '#f7f8ff',
-                    color: failureSimulation === mode ? '#ffffff' : '#3025d9',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
 
           {/* Primary CTA (Eligible only) */}
           {eligibleToRequest ? (

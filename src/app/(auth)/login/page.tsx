@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 };
 
 interface LoginPageProps {
-  searchParams: Promise<{ role?: string }>;
+  searchParams: Promise<{ role?: string; next?: string }>;
 }
 
 export default async function LoginPage({ searchParams }: LoginPageProps) {
@@ -19,6 +19,6 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
       ? params.role
       : undefined;
 
-  return <LoginView initialRole={initialRole} />;
+  return <LoginView initialRole={initialRole} nextPath={params.next} />;
 }
 

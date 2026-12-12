@@ -9,7 +9,6 @@ import {
   ArrowLeft,
   ArrowUpDown,
   Calendar,
-  Clock,
   Edit2,
   Lightbulb,
   MapPin,
@@ -54,9 +53,6 @@ export function RideResultsScreen() {
   } | null>(null);
   const [filterChip, setFilterChip] = useState<RideFilterChip>('ALL');
   const [sortBy, setSortBy] = useState<RideSortOption>('NEAREST');
-  const [qaScenario, setQaScenario] = useState<
-    'NORMAL' | 'EMPTY' | 'NETWORK_ERROR' | 'SERVER_ERROR'
-  >('NORMAL');
   const [searchTriggerCount, setSearchTriggerCount] = useState(0);
 
   const runSearch = useCallback(
@@ -65,9 +61,6 @@ export function RideResultsScreen() {
       setErrorInfo(null);
 
       const res = await passengerService.searchAvailableRides(searchQuery, {
-        simulateEmpty: qaScenario === 'EMPTY',
-        simulateNetworkError: qaScenario === 'NETWORK_ERROR',
-        simulateServerError: qaScenario === 'SERVER_ERROR',
         signal,
       });
 
@@ -87,7 +80,7 @@ export function RideResultsScreen() {
       setRides(res.rides);
       setLoadState(res.rides.length === 0 ? 'EMPTY' : 'READY');
     },
-    [qaScenario, searchQuery],
+    [searchQuery],
   );
 
   useEffect(() => {
@@ -358,7 +351,6 @@ export function RideResultsScreen() {
                 <button
                   type="button"
                   onClick={() => {
-                    setQaScenario('NORMAL');
                     setSearchTriggerCount((c) => c + 1);
                   }}
                   className={commonStyles.primaryCta}
@@ -456,7 +448,6 @@ export function RideResultsScreen() {
                 <button
                   type="button"
                   onClick={() => {
-                    setQaScenario('NORMAL');
                     setSearchTriggerCount((c) => c + 1);
                   }}
                   className={commonStyles.outlineCta}
@@ -584,59 +575,6 @@ export function RideResultsScreen() {
               )}
             </>
           ) : null}
-
-          {/* Explicit QA State Switcher (Empty vs Network vs Server Error) */}
-          <div
-            style={{
-              marginTop: '6px',
-              padding: '10px 14px',
-              borderRadius: '14px',
-              backgroundColor: '#ffffff',
-              border: '1px dashed #d5d9f2',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: '10px',
-              flexWrap: 'wrap',
-              fontSize: '0.78rem',
-              color: '#777b9b',
-            }}
-          >
-            <span>
-              <Clock size={13} style={{ verticalAlign: 'middle', marginRight: '5px' }} />
-              Preview Search States (Demo Adapter):
-            </span>
-            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-              {(
-                [
-                  ['NORMAL', 'Matched Rides'],
-                  ['EMPTY', 'No Rides Found'],
-                  ['NETWORK_ERROR', 'Network Error'],
-                  ['SERVER_ERROR', 'Server Error'],
-                ] as const
-              ).map(([mode, label]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => {
-                    setQaScenario(mode);
-                    setSearchTriggerCount((c) => c + 1);
-                  }}
-                  style={{
-                    padding: '4px 10px',
-                    borderRadius: '999px',
-                    border: '1px solid #d5dafc',
-                    backgroundColor: qaScenario === mode ? '#4035f5' : '#f7f8ff',
-                    color: qaScenario === mode ? '#ffffff' : '#3025d9',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
         </PageContainer>
       </main>
     </PassengerAppShell>

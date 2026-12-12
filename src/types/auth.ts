@@ -2,7 +2,7 @@ import type { AppRoutePath } from '@/config/routes';
 
 export type AccountRole = 'DRIVER_CONDUCTOR' | 'PASSENGER';
 
-export type AuthMethod = 'GOOGLE_MOCK' | 'PHONE_OTP' | 'EMAIL_MOCK';
+export type AuthMethod = 'GOOGLE' | 'PHONE_OTP' | 'GOOGLE_MOCK' | 'EMAIL_MOCK';
 
 export type AuthVerificationStep =
   | 'UNAUTHENTICATED'

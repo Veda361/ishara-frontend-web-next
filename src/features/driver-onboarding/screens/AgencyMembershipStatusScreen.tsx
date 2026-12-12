@@ -27,7 +27,6 @@ import {
   canAccessDriverReadiness,
   useDriverOnboarding,
 } from '@/features/driver-onboarding/hooks/useDriverOnboarding';
-import type { AgencyMembershipStatus } from '@/features/driver-onboarding/types';
 import styles from './StatusScreens.module.css';
 
 function formatDate(iso?: string): string {
@@ -49,11 +48,7 @@ export function AgencyMembershipStatusScreen() {
     minStep: 'OTP_VERIFIED',
     requiredRole: 'DRIVER_CONDUCTOR',
   });
-  const {
-    data,
-    requestAgencyReapply,
-    setQaAgencyMembershipStatus,
-  } = useDriverOnboarding();
+  const { data, requestAgencyReapply } = useDriverOnboarding();
 
   const [supportOpen, setSupportOpen] = useState(false);
 
@@ -294,28 +289,6 @@ export function AgencyMembershipStatusScreen() {
               </div>
             </div>
           ) : null}
-        </div>
-
-        <div className={styles.qaBar}>
-          <p className={styles.qaTitle}>
-            Development QA Simulator — Agency Membership State
-          </p>
-          <div className={styles.qaRow}>
-            {(['PENDING', 'APPROVED', 'REJECTED'] as AgencyMembershipStatus[]).map(
-              (st) => (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => setQaAgencyMembershipStatus(st)}
-                  className={
-                    membershipStatus === st ? styles.qaBtnActive : styles.qaBtn
-                  }
-                >
-                  {st}
-                </button>
-              ),
-            )}
-          </div>
         </div>
       </div>
     </OnboardingShell>

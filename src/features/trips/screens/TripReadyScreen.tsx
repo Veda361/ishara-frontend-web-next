@@ -31,8 +31,9 @@ export interface TripReadyScreenProps {
 export function TripReadyScreen({ tripId }: TripReadyScreenProps) {
   const router = useRouter();
   const guard = useAuthGuard({
-    minStep: 'OTP_VERIFIED',
+    minStep: 'PROFILE_COMPLETED',
     requiredRole: 'DRIVER_CONDUCTOR',
+    requireApprovedDriver: true,
   });
   const { data: driverData } = useDriverOnboarding();
   const { getTripById, hydrated, updateTripStatus } = useTripCreation();

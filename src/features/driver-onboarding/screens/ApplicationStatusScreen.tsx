@@ -28,11 +28,7 @@ import {
   canAccessDriverReadiness,
   useDriverOnboarding,
 } from '@/features/driver-onboarding/hooks/useDriverOnboarding';
-import { driverOnboardingService } from '@/features/driver-onboarding/services/driverOnboardingService';
-import type {
-  AgencyMembershipStatus,
-  DriverVerificationStatus,
-} from '@/features/driver-onboarding/types';
+import type { DriverVerificationStatus } from '@/features/driver-onboarding/types';
 import styles from './StatusScreens.module.css';
 
 function formatDate(iso: string | null): string {
@@ -99,12 +95,7 @@ export function ApplicationStatusScreen() {
     minStep: 'OTP_VERIFIED',
     requiredRole: 'DRIVER_CONDUCTOR',
   });
-  const {
-    data,
-    goToStep,
-    setQaVerificationStatus,
-    setQaAgencyMembershipStatus,
-  } = useDriverOnboarding();
+  const { data, goToStep, syncFromServer } = useDriverOnboarding();
 
   const [refreshing, setRefreshing] = useState(false);
   const [supportVisible, setSupportVisible] = useState(false);
@@ -121,12 +112,11 @@ export function ApplicationStatusScreen() {
 
   const handleRefresh = async () => {
     setRefreshing(true);
-    await driverOnboardingService.checkVerificationStatus(data);
+    await syncFromServer();
     setRefreshing(false);
   };
 
   const handleCorrectAndResubmit = () => {
-    setQaVerificationStatus('DRAFT', null);
     goToStep('DETAILS_DOCUMENTS');
     router.push(APP_ROUTES.driver.onboarding);
   };
@@ -375,60 +365,6 @@ export function ApplicationStatusScreen() {
             <Home size={17} aria-hidden="true" />
             <span>Go to Home</span>
           </SecondaryButton>
-        </div>
-
-        {/* Explicit Development QA Simulator for testing all verification & approval orders */}
-        <div className={styles.qaBar}>
-          <p className={styles.qaTitle}>
-            Development QA Simulator — Driver Verification State
-          </p>
-          <div className={styles.qaRow}>
-            {(
-              [
-                'UNDER_REVIEW',
-                'APPROVED',
-                'ACTION_REQUIRED',
-                'REJECTED',
-              ] as DriverVerificationStatus[]
-            ).map((st) => (
-              <button
-                key={st}
-                type="button"
-                onClick={() => setQaVerificationStatus(st)}
-                className={
-                  data.applicationStatus === st ? styles.qaBtnActive : styles.qaBtn
-                }
-              >
-                {st}
-              </button>
-            ))}
-          </div>
-
-          {data.driverType === 'AGENCY' ? (
-            <>
-              <p className={styles.qaTitle} style={{ marginTop: 6 }}>
-                Independent Agency Membership State
-              </p>
-              <div className={styles.qaRow}>
-                {(
-                  ['PENDING', 'APPROVED', 'REJECTED'] as AgencyMembershipStatus[]
-                ).map((agSt) => (
-                  <button
-                    key={agSt}
-                    type="button"
-                    onClick={() => setQaAgencyMembershipStatus(agSt)}
-                    className={
-                      data.agencyMembershipStatus === agSt
-                        ? styles.qaBtnActive
-                        : styles.qaBtn
-                    }
-                  >
-                    AGENCY: {agSt}
-                  </button>
-                ))}
-              </div>
-            </>
-          ) : null}
         </div>
       </div>
     </OnboardingShell>

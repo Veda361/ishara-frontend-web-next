@@ -21,7 +21,6 @@ import { PageContainer } from '@/components/common/PageContainer';
 import { AuthRouteGate } from '@/components/auth/AuthRouteGate';
 import { APP_ROUTES } from '@/config/routes';
 import { useAuthGuard } from '@/features/auth/hooks/useAuthGuard';
-import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
 import { ConfirmationDialog } from '../components/ConfirmationDialog';
 import { PassengerAppShell } from '../components/PassengerAppShell';
 import commonStyles from '../components/PassengerCommon.module.css';
@@ -44,8 +43,7 @@ export function PassengerSosActiveScreen() {
     minStep: 'PROFILE_COMPLETED',
     requiredRole: 'PASSENGER',
   });
-  const { state } = useAuthSession();
-  const { sosSession, resolvedSosSummary, triggerSos, endSos } = usePassenger();
+  const { sosSession, resolvedSosSummary, endSos } = usePassenger();
 
   const [nowMs, setNowMs] = useState(Date.now());
   const [liveTrackingActive, setLiveTrackingActive] = useState(true);
@@ -348,21 +346,11 @@ export function PassengerSosActiveScreen() {
                   margin: '0 auto',
                 }}
               >
-                <button
-                  type="button"
-                  onClick={() =>
-                    void triggerSos({
-                      emergencyContactsCount: state.profile?.emergencyContact
-                        ? 1
-                        : 3,
-                      locationLabel: 'Near SRGI Campus, Jhansi',
-                      locationSource: 'UNAVAILABLE_DEMO',
-                    })
-                  }
-                  className={commonStyles.dangerOutlineCta}
-                >
-                  Activate Demo SOS Workflow
-                </button>
+                <p style={{ margin: '0 0 6px', width: '100%', fontSize: '0.85rem', color: '#5d6480' }}>
+                  For immediate real-world emergencies, call <strong>112</strong> or{' '}
+                  <strong>100</strong> directly. Live SOS backend dispatch integration arrives in
+                  Phase 7D.
+                </p>
                 <Link
                   href={APP_ROUTES.passenger.myRides}
                   className={commonStyles.outlineCta}

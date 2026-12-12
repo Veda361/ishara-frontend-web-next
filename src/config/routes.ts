@@ -34,6 +34,9 @@ export const APP_ROUTES = {
     login: '/driver/login',
     restoring: '/driver/restoring',
     onboarding: '/driver/onboarding',
+    invitations: '/driver/invitations',
+    invitationToken: (token: string) =>
+      `/driver/invitations/${encodeURIComponent(token)}`,
     submitted: '/driver/onboarding/submitted',
     status: '/driver/status',
     agencyStatus: '/driver/agency-status',

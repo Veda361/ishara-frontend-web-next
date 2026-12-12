@@ -120,33 +120,33 @@ export function validateDriverDetailsAndDocuments(params: {
     fieldErrors.emergencyRelationship = 'Select a relationship.';
   }
 
-  // Required documents
+  // Document uploads are optional in Phase 7C (completed in Phase 7E / Driver Documents)
   (['DRIVING_LICENSE', 'DRIVER_PHOTO'] as const).forEach((kind) => {
     const doc = params.documents[kind];
-    if (!doc || doc.uploadState !== 'UPLOADED' || doc.needsReattach) {
-      fieldErrors[`doc_${kind}`] = `Please upload your ${DOCUMENT_REQUIREMENTS[kind].title}.`;
+    if (doc && doc.uploadState === 'ERROR') {
+      fieldErrors[`doc_${kind}`] = `Retry or remove the failed ${DOCUMENT_REQUIREMENTS[kind].title} upload.`;
     }
   });
 
-  // Personal vehicle validation ONLY for Individual Drivers
+  // Personal vehicle registration is handled separately in Vehicles; validate only if provided here
   if (params.driverType === 'INDIVIDUAL') {
     const reg = params.individualVehicleDetails.registrationNumber.trim().toUpperCase();
     const model = params.individualVehicleDetails.vehicleModel.trim();
     const rc = params.individualVehicleDetails.rcNumber.trim();
     const insurance = params.individualVehicleDetails.insuranceNumber.trim();
 
-    if (reg.length < 6) {
+    if (reg.length > 0 && reg.length < 6) {
       fieldErrors.vehicleRegistration =
-        'Enter your vehicle registration number (e.g. UP93 AB 1234).';
+        'Enter a valid vehicle registration number (e.g. UP93 AB 1234).';
     }
-    if (model.length < 2) {
-      fieldErrors.vehicleModel = 'Enter your vehicle make & model.';
+    if (model.length > 0 && model.length < 2) {
+      fieldErrors.vehicleModel = 'Enter a valid vehicle make & model.';
     }
-    if (rc.length < 4) {
-      fieldErrors.vehicleRc = 'Registration Certificate (RC) number is required for independent operation.';
+    if (rc.length > 0 && rc.length < 4) {
+      fieldErrors.vehicleRc = 'Registration Certificate (RC) number must be at least 4 characters.';
     }
-    if (insurance.length < 4) {
-      fieldErrors.vehicleInsurance = 'Active insurance policy number is required for independent operation.';
+    if (insurance.length > 0 && insurance.length < 4) {
+      fieldErrors.vehicleInsurance = 'Insurance policy number must be at least 4 characters.';
     }
   }
 
@@ -204,8 +204,12 @@ export function validatePreSubmission(
   if (data.driverType === 'AGENCY' && !data.agencySelection) {
     return {
       success: false,
-      fieldErrors: { agencySelection: 'Please select a transport agency before submitting.' },
-      formError: 'Agency drivers must select an agency and confirm membership request.',
+      fieldErrors: {
+        agencySelection:
+          'Accept an agency invitation or select your active agency before submitting.',
+      },
+      formError:
+        'Agency drivers must accept an agency invitation token before submitting.',
     };
   }
 

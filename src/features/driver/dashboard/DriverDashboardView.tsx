@@ -44,8 +44,9 @@ import styles from './DriverDashboardView.module.css';
 
 export function DriverDashboardView() {
   const guard = useAuthGuard({
-    minStep: 'OTP_VERIFIED',
+    minStep: 'PROFILE_COMPLETED',
     requiredRole: 'DRIVER_CONDUCTOR',
+    requireApprovedDriver: true,
   });
   const { data } = useDriverOnboarding();
   const { trips } = useTripCreation();

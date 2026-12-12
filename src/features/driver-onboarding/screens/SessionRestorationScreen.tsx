@@ -3,213 +3,238 @@
 import { useCallback, useEffect, useState } from 'react';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
-import { Check, Circle, Loader2, RefreshCw, ShieldCheck } from 'lucide-react';
-import { BrandLogo } from '@/components/common/BrandLogo';
+import {
+  CheckCircle2,
+  CircleDot,
+  RefreshCw,
+  ShieldCheck,
+  XCircle,
+} from 'lucide-react';
 import { PrimaryButton } from '@/components/common/PrimaryButton';
 import { SecondaryButton } from '@/components/common/SecondaryButton';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
 import { APP_ROUTES } from '@/config/routes';
 import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
-import {
-  getDriverResumeDestination,
-  useDriverOnboarding,
-} from '@/features/driver-onboarding/hooks/useDriverOnboarding';
-import { driverOnboardingService } from '@/features/driver-onboarding/services/driverOnboardingService';
+import { resolveUserRouteDecision } from '@/features/auth/utils/routeDecision';
+import { OnboardingHeader } from '@/features/driver-onboarding/components/OnboardingHeader';
+import { OnboardingShell } from '@/features/driver-onboarding/components/OnboardingShell';
+import { useDriverOnboarding } from '@/features/driver-onboarding/hooks/useDriverOnboarding';
 import type { SessionRestoreStepState } from '@/features/driver-onboarding/types';
 import { cn } from '@/lib/utils';
 import styles from './SessionRestorationScreen.module.css';
 
-const INITIAL_STEPS: readonly SessionRestoreStepState[] = [
+const INITIAL_STEPS: SessionRestoreStepState[] = [
   {
     id: 'account',
-    label: 'Checking account',
+    label: 'Checking Better Auth session',
     status: 'PENDING',
-    detail: 'Waiting...',
+    detail: 'Verifying your authenticated session with the backend',
   },
   {
     id: 'profile',
-    label: 'Loading driver profile',
+    label: 'Loading driver profile & agency links',
     status: 'PENDING',
-    detail: 'Waiting...',
+    detail: 'Reading /api/v1/drivers/me and /users/me from server',
   },
   {
     id: 'trips',
-    label: 'Getting your trips',
+    label: 'Checking verification & vehicle status',
     status: 'PENDING',
-    detail: 'Waiting...',
+    detail: 'Checking verification status and authorized vehicles',
   },
   {
     id: 'dashboard',
-    label: 'Preparing dashboard',
+    label: 'Resolving server destination',
     status: 'PENDING',
-    detail: 'Almost there...',
+    detail: 'Computing authorized driver workspace route',
   },
 ];
 
 export function SessionRestorationScreen() {
   const router = useRouter();
-  const { state: authState, hydrated: authHydrated } = useAuthSession();
-  const { data: onboardingData, hydrated: onboardingHydrated } =
-    useDriverOnboarding();
-
-  const [steps, setSteps] = useState<readonly SessionRestoreStepState[]>(INITIAL_STEPS);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [isRunning, setIsRunning] = useState(false);
+  const { refreshServerSession } = useAuthSession();
+  const { syncFromServer } = useDriverOnboarding();
+  const [steps, setSteps] = useState<SessionRestoreStepState[]>(INITIAL_STEPS);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [running, setRunning] = useState(true);
 
   const updateStep = useCallback(
     (
       id: SessionRestoreStepState['id'],
-      status: SessionRestoreStepState['status'],
-      detail: string,
+      patch: Partial<SessionRestoreStepState>,
     ) => {
       setSteps((prev) =>
-        prev.map((s) => (s.id === id ? { ...s, status, detail } : s)),
+        prev.map((step) => (step.id === id ? { ...step, ...patch } : step)),
       );
     },
     [],
   );
 
-  const runRestoration = useCallback(async () => {
-    setErrorMsg(null);
+  const runRestore = useCallback(async () => {
+    setRunning(true);
+    setErrorMessage(null);
     setSteps(INITIAL_STEPS);
-    setIsRunning(true);
 
-    // 1. Check account session
-    updateStep('account', 'LOADING', 'Verifying session...');
-    const s1 = await driverOnboardingService.restoreStepProgress('account');
-    if (!s1.ok || authState.step === 'UNAUTHENTICATED') {
-      updateStep('account', 'ERROR', 'Session expired');
-      setErrorMsg('Your sign-in session is missing or expired. Please log in again.');
-      setIsRunning(false);
+    updateStep('account', { status: 'LOADING' });
+    const sessionResult = await refreshServerSession();
+
+    if (
+      sessionResult.status === 'unauthenticated' ||
+      sessionResult.status === 'expired'
+    ) {
+      updateStep('account', {
+        status: 'ERROR',
+        detail:
+          sessionResult.status === 'expired'
+            ? 'Session expired. Redirecting to login.'
+            : 'No active session found. Redirecting to login.',
+      });
+      setRunning(false);
+      router.replace(APP_ROUTES.driver.login);
       return;
     }
-    updateStep('account', 'DONE', 'Done');
 
-    // 2. Load driver profile & onboarding draft
-    updateStep('profile', 'LOADING', 'Loading draft...');
-    const s2 = await driverOnboardingService.restoreStepProgress('profile');
-    if (!s2.ok) {
-      updateStep('profile', 'ERROR', 'Network error');
-      setErrorMsg('Failed to load driver profile. Check connection and retry.');
-      setIsRunning(false);
+    if (sessionResult.status === 'error' || !sessionResult.snapshot) {
+      updateStep('account', {
+        status: 'ERROR',
+        detail: sessionResult.error ?? 'Network error while verifying session.',
+      });
+      setErrorMessage(
+        sessionResult.error ??
+          'We could not restore your driver session due to a network issue.',
+      );
+      setRunning(false);
       return;
     }
-    updateStep('profile', 'DONE', 'Done');
 
-    // 3. Check trips / verification status
-    updateStep('trips', 'LOADING', 'Please wait...');
-    const s3 = await driverOnboardingService.checkVerificationStatus(onboardingData);
-    if (!s3.ok) {
-      updateStep('trips', 'ERROR', 'Could not check status');
-      setErrorMsg('Unable to check driver status right now. Retry below.');
-      setIsRunning(false);
-      return;
-    }
-    updateStep('trips', 'DONE', 'Done');
+    updateStep('account', {
+      status: 'DONE',
+      detail: 'Authenticated Better Auth session verified',
+    });
 
-    // 4. Prepare destination route based on actual onboarding/approval state
-    updateStep('dashboard', 'LOADING', 'Resolving next step...');
-    await driverOnboardingService.restoreStepProgress('dashboard');
-    updateStep('dashboard', 'DONE', 'Done');
+    updateStep('profile', { status: 'LOADING' });
+    await syncFromServer();
+    updateStep('profile', {
+      status: 'DONE',
+      detail: sessionResult.snapshot.driverProfile
+        ? `Driver profile (${sessionResult.snapshot.driverProfile.driverCategory}) restored`
+        : 'No driver profile initialized yet',
+    });
 
-    setIsRunning(false);
-    const destination = getDriverResumeDestination(onboardingData);
-    router.replace(destination);
-  }, [authState.step, onboardingData, router, updateStep]);
+    updateStep('trips', { status: 'LOADING' });
+    const decision = resolveUserRouteDecision({
+      sessionStatus: 'authenticated',
+      user: sessionResult.snapshot.user,
+      passengerProfile: sessionResult.snapshot.passengerProfile,
+      driverProfile: sessionResult.snapshot.driverProfile,
+      targetPortal: 'DRIVER',
+      intendedRole: 'DRIVER_CONDUCTOR',
+    });
+    updateStep('trips', {
+      status: 'DONE',
+      detail: decision.reason,
+    });
+
+    updateStep('dashboard', {
+      status: 'DONE',
+      detail: `Ready: ${decision.redirectTo ?? APP_ROUTES.driver.onboarding}`,
+    });
+
+    setRunning(false);
+    router.replace(decision.redirectTo ?? APP_ROUTES.driver.onboarding);
+  }, [refreshServerSession, router, syncFromServer, updateStep]);
 
   useEffect(() => {
-    if (!authHydrated || !onboardingHydrated) return;
-    void runRestoration();
-  }, [authHydrated, onboardingHydrated, runRestoration]);
+    void runRestore();
+  }, [runRestore]);
 
   return (
-    <div className={styles.page}>
-      <main className={styles.card}>
-        <BrandLogo variant="pin" size="md" showTagline />
+    <OnboardingShell
+      maxWidth="sm"
+      header={
+        <OnboardingHeader
+          title="Restoring Session"
+          onBack={() => router.push(APP_ROUTES.driver.login)}
+          backLabel="Login"
+        />
+      }
+    >
+      <div className={styles.root}>
+        <Image
+          src="/images/driver/driver-sync-avatar.png"
+          alt="Driver account restoration"
+          width={140}
+          height={140}
+          priority
+          className={styles.avatarImg}
+        />
 
-        <div className={styles.illustrationWrap}>
-          <Image
-            src="/images/driver/driver-session-bus.png"
-            alt="ISHAARA campus shuttle at a bus stop"
-            width={1168}
-            height={510}
-            priority
-            className={styles.illustration}
-          />
-        </div>
-
-        <div className={styles.spinnerRow} aria-hidden="true">
-          <Loader2
-            size={36}
-            className={cn(styles.spinner, isRunning && styles.spinning)}
-          />
-        </div>
-
-        <div className={styles.titleBlock}>
-          <h1 className={styles.heading}>Restoring your session...</h1>
+        <div className={styles.copyBlock}>
+          <span className={styles.pill}>
+            <ShieldCheck size={14} aria-hidden="true" />
+            <span>Server-Authoritative Sync</span>
+          </span>
+          <h1 className={styles.heading}>Restoring your account</h1>
           <p className={styles.subtitle}>
-            Please wait while we set up your app.
+            Synchronizing your driver onboarding, agency memberships, and
+            verification status from ISHAARA servers.
           </p>
         </div>
 
-        <ol className={styles.checklist} aria-label="Session restoration progress">
-          {steps.map((step, index) => {
-            const isLast = index === steps.length - 1;
-            return (
-              <li key={step.id} className={styles.checkItem}>
-                <div className={styles.rail}>
-                  <span
-                    className={cn(
-                      styles.dot,
-                      step.status === 'DONE' && styles.dotDone,
-                      step.status === 'LOADING' && styles.dotLoading,
-                      step.status === 'ERROR' && styles.dotError,
-                    )}
-                    aria-hidden="true"
-                  >
-                    {step.status === 'DONE' ? <Check size={14} strokeWidth={2.6} /> : null}
-                    {step.status === 'LOADING' ? <span className={styles.innerDot} /> : null}
-                    {step.status === 'PENDING' ? <Circle size={8} /> : null}
-                  </span>
-                  {!isLast ? <span className={styles.line} aria-hidden="true" /> : null}
-                </div>
+        <ErrorMessage message={errorMessage} />
 
-                <div className={styles.stepCopy}>
-                  <span className={styles.stepLabel}>{step.label}</span>
-                  <span className={styles.stepDetail}>{step.detail}</span>
-                </div>
-              </li>
-            );
-          })}
-        </ol>
+        <ul className={styles.checklist} aria-live="polite">
+          {steps.map((step) => (
+            <li
+              key={step.id}
+              className={cn(
+                styles.stepItem,
+                step.status === 'DONE' && styles.stepItemDone,
+                step.status === 'LOADING' && styles.stepItemLoading,
+                step.status === 'ERROR' && styles.stepItemError,
+              )}
+            >
+              <span className={styles.stepIcon} aria-hidden="true">
+                {step.status === 'DONE' ? (
+                  <CheckCircle2 size={18} />
+                ) : step.status === 'ERROR' ? (
+                  <XCircle size={18} />
+                ) : step.status === 'LOADING' ? (
+                  <RefreshCw size={18} className={styles.spinIcon} />
+                ) : (
+                  <CircleDot size={18} />
+                )}
+              </span>
 
-        <ErrorMessage message={errorMsg} />
+              <div className={styles.stepCopy}>
+                <p className={styles.stepLabel}>{step.label}</p>
+                <p className={styles.stepDetail}>{step.detail}</p>
+              </div>
+            </li>
+          ))}
+        </ul>
 
-        {errorMsg ? (
-          <div className={styles.recoveryActions}>
-            <PrimaryButton variant="driver" size="md" onClick={runRestoration}>
-              <RefreshCw size={16} aria-hidden="true" />
-              <span>Retry</span>
+        {errorMessage && !running ? (
+          <div style={{ display: 'flex', gap: '10px', width: '100%' }}>
+            <PrimaryButton
+              type="button"
+              variant="driver"
+              size="lg"
+              fullWidth
+              onClick={() => void runRestore()}
+            >
+              Retry Session Restore
             </PrimaryButton>
-            <SecondaryButton href={APP_ROUTES.driver.login} size="md">
-              Go to Driver Login
+            <SecondaryButton
+              href={APP_ROUTES.driver.login}
+              size="lg"
+              fullWidth
+            >
+              Back to Login
             </SecondaryButton>
           </div>
         ) : null}
-
-        <div className={styles.secureCard}>
-          <span className={styles.secureIcon} aria-hidden="true">
-            <ShieldCheck size={18} />
-          </span>
-          <div>
-            <p className={styles.secureTitle}>Secure and Private</p>
-            <p className={styles.secureText}>
-              Your information is safe with us.
-            </p>
-          </div>
-        </div>
-      </main>
-    </div>
+      </div>
+    </OnboardingShell>
   );
 }
-

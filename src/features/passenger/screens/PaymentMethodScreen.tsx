@@ -9,7 +9,6 @@ import {
   Banknote,
   Building2,
   ChevronRight,
-  Clock,
   CreditCard,
   Lock,
   ShieldCheck,
@@ -44,9 +43,6 @@ export function PaymentMethodScreen({ bookingId }: { bookingId: string }) {
   const [processing, setProcessing] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [isPendingState, setIsPendingState] = useState(false);
-  const [qaOutcome, setQaOutcome] = useState<'SUCCESS' | 'PENDING' | 'FAILED'>(
-    'SUCCESS',
-  );
 
   if (!guard.authorized) {
     return <AuthRouteGate guard={guard} targetName="Payment Method" />;
@@ -154,11 +150,7 @@ export function PaymentMethodScreen({ bookingId }: { bookingId: string }) {
     setStatusError(null);
     setIsPendingState(false);
 
-    const res = await processBookingPayment(
-      booking.id,
-      selectedMethod,
-      qaOutcome,
-    );
+    const res = await processBookingPayment(booking.id, selectedMethod);
     setProcessing(false);
 
     if (res.status === 'PENDING') {
@@ -373,54 +365,6 @@ export function PaymentMethodScreen({ bookingId }: { bookingId: string }) {
                 Final amounts and payment status are verified server-side; raw card
                 numbers are never stored in browser storage.
               </span>
-            </div>
-          </div>
-
-          {/* QA Payment Simulation Controls */}
-          <div
-            style={{
-              padding: '10px 14px',
-              borderRadius: '14px',
-              backgroundColor: '#ffffff',
-              border: '1px dashed #d5d9f2',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: '10px',
-              flexWrap: 'wrap',
-              fontSize: '0.78rem',
-              color: '#777b9b',
-            }}
-          >
-            <span>
-              <Clock size={13} style={{ verticalAlign: 'middle', marginRight: '4px' }} />
-              Preview Gateway Outcome (Demo Adapter):
-            </span>
-            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-              {(
-                [
-                  ['SUCCESS', 'Verify Success'],
-                  ['PENDING', 'Simulate Pending'],
-                  ['FAILED', 'Simulate Failure'],
-                ] as const
-              ).map(([mode, label]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setQaOutcome(mode)}
-                  style={{
-                    padding: '4px 10px',
-                    borderRadius: '999px',
-                    border: '1px solid #d5dafc',
-                    backgroundColor: qaOutcome === mode ? '#4035f5' : '#f7f8ff',
-                    color: qaOutcome === mode ? '#ffffff' : '#3025d9',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
             </div>
           </div>
 

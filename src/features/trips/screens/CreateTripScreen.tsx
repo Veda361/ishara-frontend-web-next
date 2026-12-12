@@ -37,8 +37,10 @@ import styles from './CreateTripScreen.module.css';
 export function CreateTripScreen() {
   const router = useRouter();
   const guard = useAuthGuard({
-    minStep: 'OTP_VERIFIED',
+    minStep: 'PROFILE_COMPLETED',
     requiredRole: 'DRIVER_CONDUCTOR',
+    requireApprovedDriver: true,
+    requirePublishingPermission: true,
   });
   const { data: driverData } = useDriverOnboarding();
   const {

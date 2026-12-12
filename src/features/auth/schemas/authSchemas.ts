@@ -1,3 +1,4 @@
+import { z } from '@ishaara/shared-types';
 import type { AccountRole, UserProfileData } from '@/types/auth';
 import { OTP_LENGTH } from '@/lib/constants';
 
@@ -9,7 +10,14 @@ export interface ValidationResult<T> {
 }
 
 export function normalizeIndianPhoneDigits(input: string): string {
-  return input.replace(/\D/g, '').slice(0, 10);
+  const digits = input.replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) {
+    return digits.slice(2);
+  }
+  if (digits.length === 11 && digits.startsWith('0')) {
+    return digits.slice(1);
+  }
+  return digits.slice(0, 10);
 }
 
 export function formatIndianPhoneDisplay(digits: string): string {
@@ -95,51 +103,79 @@ export interface ProfileFormValues {
   emergencyContact: string;
 }
 
+const passengerSetupSchema = z.object({
+  fullName: z
+    .string()
+    .trim()
+    .min(2, 'Please enter your full name (at least 2 characters).')
+    .max(80, 'Full name must be 80 characters or fewer.'),
+  campus: z.string().trim().min(1, 'Please select your college or campus.'),
+  studentId: z
+    .string()
+    .trim()
+    .refine(
+      (val) => val.length === 0 || (val.length >= 3 && val.length <= 50),
+      'Student ID must be 3–50 characters if provided.',
+    ),
+  emergencyContactName: z
+    .string()
+    .trim()
+    .min(2, 'Please enter an emergency contact name (at least 2 characters).')
+    .max(120, 'Emergency contact name must be 120 characters or fewer.'),
+});
+
 export function validateProfileSetup(
   values: ProfileFormValues,
 ): ValidationResult<UserProfileData> {
   const fieldErrors: Record<string, string> = {};
 
   const fullName = values.fullName.trim();
-  if (fullName.length < 2) {
-    fieldErrors.fullName = 'Please enter your full name (at least 2 characters).';
-  } else if (fullName.length > 80) {
-    fieldErrors.fullName = 'Full name must be 80 characters or fewer.';
-  }
-
   const phoneDigits = normalizeIndianPhoneDigits(values.phoneNumber);
+  const campus = values.campus.trim();
+  const studentId = values.studentId.trim();
+  const emergencyContactName = (values.emergencyContactName ?? '').trim();
+  const emergencyDigits = values.emergencyContact.replace(/\D/g, '');
+  const localEmergencyTen =
+    emergencyDigits.length === 12 && emergencyDigits.startsWith('91')
+      ? emergencyDigits.slice(2)
+      : emergencyDigits;
+
   if (values.role === 'PASSENGER') {
+    const parsed = passengerSetupSchema.safeParse({
+      fullName,
+      campus,
+      studentId,
+      emergencyContactName,
+    });
+    if (!parsed.success) {
+      for (const issue of parsed.error.issues) {
+        const key = String(issue.path[0] ?? '');
+        if (key && !fieldErrors[key]) {
+          fieldErrors[key] = issue.message;
+        }
+      }
+    }
+
     if (phoneDigits.length !== 10 || !/^[6-9]\d{9}$/.test(phoneDigits)) {
       fieldErrors.phoneNumber =
         'Enter a valid 10-digit Indian mobile number starting with 6–9.';
     }
-  }
 
-  const campus = values.campus.trim();
-  if (values.role === 'PASSENGER' && campus.length === 0) {
-    fieldErrors.campus = 'Please select your college or campus.';
-  }
-
-  // Student ID is optional for passengers and never required for drivers.
-  const studentId = values.studentId.trim();
-  if (values.role === 'PASSENGER' && studentId.length > 0 && studentId.length < 3) {
-    fieldErrors.studentId = 'Student ID should be at least 3 characters if provided.';
-  }
-
-  const emergencyContactName = (values.emergencyContactName ?? '').trim();
-  if (emergencyContactName.length > 0 && emergencyContactName.length < 2) {
-    fieldErrors.emergencyContactName =
-      'Enter at least 2 characters for emergency contact name, or leave blank.';
-  }
-
-  const emergencyDigits = values.emergencyContact.replace(/\D/g, '');
-  if (emergencyDigits.length > 0) {
-    // Allow 10-digit local or 12-digit with 91 prefix
-    const localTen =
-      emergencyDigits.length === 12 && emergencyDigits.startsWith('91')
-        ? emergencyDigits.slice(2)
-        : emergencyDigits;
-    if (!/^[6-9]\d{9}$/.test(localTen)) {
+    if (!localEmergencyTen || !/^[6-9]\d{9}$/.test(localEmergencyTen)) {
+      fieldErrors.emergencyContact =
+        'Enter a valid 10-digit emergency contact number (required for passenger safety).';
+    }
+  } else {
+    if (fullName.length < 2) {
+      fieldErrors.fullName = 'Please enter your full name (at least 2 characters).';
+    } else if (fullName.length > 80) {
+      fieldErrors.fullName = 'Full name must be 80 characters or fewer.';
+    }
+    if (emergencyContactName.length > 0 && emergencyContactName.length < 2) {
+      fieldErrors.emergencyContactName =
+        'Enter at least 2 characters for emergency contact name, or leave blank.';
+    }
+    if (emergencyDigits.length > 0 && !/^[6-9]\d{9}$/.test(localEmergencyTen)) {
       fieldErrors.emergencyContact =
         'Enter a valid 10-digit emergency contact number, or leave blank.';
     }
@@ -159,13 +195,23 @@ export function validateProfileSetup(
     data: {
       fullName,
       email: values.email?.trim() || undefined,
-      phoneNumber: phoneDigits.length === 10 ? formatIndianPhoneDisplay(phoneDigits) : values.phoneNumber,
+      phoneNumber:
+        phoneDigits.length === 10
+          ? formatIndianPhoneDisplay(phoneDigits)
+          : values.phoneNumber,
       phoneVerified: values.phoneVerified ?? false,
       role: values.role,
-      campus: campus || (values.role === 'DRIVER_CONDUCTOR' ? 'Fleet Hub Pending Assignment' : ''),
+      campus:
+        campus ||
+        (values.role === 'DRIVER_CONDUCTOR'
+          ? 'Fleet Hub Pending Assignment'
+          : ''),
       studentId: values.role === 'PASSENGER' && studentId ? studentId : undefined,
       emergencyContactName: emergencyContactName || undefined,
-      emergencyContact: values.emergencyContact.trim() || undefined,
+      emergencyContact:
+        localEmergencyTen && /^[6-9]\d{9}$/.test(localEmergencyTen)
+          ? formatIndianPhoneDisplay(localEmergencyTen)
+          : values.emergencyContact.trim() || undefined,
     },
   };
 }

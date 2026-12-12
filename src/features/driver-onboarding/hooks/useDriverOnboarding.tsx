@@ -8,13 +8,14 @@ import {
   useMemo,
   useState,
 } from 'react';
+import type { DriverProfileDto } from '@ishaara/shared-types';
 import { APP_ROUTES, type AppRoutePath } from '@/config/routes';
+import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
 import {
-  createInitialOnboardingData,
-  DRIVER_ONBOARDING_STORAGE_KEY,
-  STEP_ORDER_AGENCY,
-  STEP_ORDER_INDIVIDUAL,
-} from '@/features/driver-onboarding/constants';
+  buildServerDriverSnapshot,
+  driverOnboardingService,
+  type SessionRestoreSummary,
+} from '@/features/driver-onboarding/services/driverOnboardingService';
 import type {
   AgencyMembershipStatus,
   AgencySelectionData,
@@ -29,299 +30,350 @@ import type {
   IndividualVehicleDetails,
   UploadedDocumentItem,
 } from '@/features/driver-onboarding/types';
-import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
-import { normalizeIndianPhoneDigits } from '@/features/auth/schemas/authSchemas';
 
-interface DriverOnboardingContextValue {
-  data: DriverOnboardingData;
-  hydrated: boolean;
-  editReturnToReview: boolean;
-  stepOrder: readonly DriverOnboardingStep[];
-  currentStepNumber: number;
-  totalSteps: number;
-  goToStep: (step: DriverOnboardingStep, options?: { fromReview?: boolean }) => void;
-  saveBasicDetails: (details: DriverBasicDetails) => void;
-  saveDriverType: (driverType: DriverType) => void;
-  saveDetailsAndDocuments: (payload: {
-    drivingDetails: DriverExperienceAndLicense;
-    emergencyContact: DriverEmergencyContact;
-    individualVehicleDetails?: IndividualVehicleDetails;
-  }) => void;
-  setDocumentItem: (kind: DriverDocumentKind, item: UploadedDocumentItem | null) => void;
-  saveAgencySelection: (agency: AgencySelectionData) => void;
-  requestAgencyReapply: () => void;
-  markSubmitted: (payload: {
-    applicationStatus: DriverVerificationStatus;
-    agencyMembershipStatus: AgencyMembershipStatus;
-    submittedAt: string;
-    estimatedReviewTime: string | null;
-  }) => void;
-  setQaVerificationStatus: (
-    status: DriverVerificationStatus,
-    rejectionReason?: string | null,
-  ) => void;
-  setQaAgencyMembershipStatus: (
-    status: AgencyMembershipStatus,
-    rejectionReason?: string | null,
-  ) => void;
-  confirmReadiness: () => void;
-  resetOnboardingDraft: () => void;
-}
+const LEGACY_STORAGE_KEY = 'ishaara.driver.onboarding.v1';
 
-const DriverOnboardingContext =
-  createContext<DriverOnboardingContextValue | null>(null);
-
-/**
- * Strips sensitive document preview blobs and secrets before persisting draft fields to localStorage.
- */
-function sanitizeForLocalStorage(data: DriverOnboardingData): DriverOnboardingData {
-  const sanitizedDocs: DriverOnboardingData['documents'] = {
-    DRIVING_LICENSE: data.documents.DRIVING_LICENSE
-      ? {
-          ...data.documents.DRIVING_LICENSE,
-          previewUrl: null,
-          needsReattach: true,
-        }
-      : null,
-    DRIVER_PHOTO: data.documents.DRIVER_PHOTO
-      ? {
-          ...data.documents.DRIVER_PHOTO,
-          previewUrl: null,
-          needsReattach: true,
-        }
-      : null,
-    IDENTITY_DOC: data.documents.IDENTITY_DOC
-      ? {
-          ...data.documents.IDENTITY_DOC,
-          previewUrl: null,
-          needsReattach: true,
-        }
-      : null,
-  };
-
-  return {
-    ...data,
-    documents: sanitizedDocs,
-  };
-}
+const INITIAL_DATA: DriverOnboardingData = {
+  currentStep: 'BASIC_DETAILS',
+  completedSteps: [],
+  basicDetails: {
+    fullName: '',
+    countryCode: '+91',
+    mobileNumber: '',
+    dateOfBirth: '',
+    address: '',
+    usedCurrentLocation: false,
+  },
+  driverType: null,
+  drivingDetails: {
+    drivingExperience: '1_TO_3_YEARS',
+    drivingLicenseNumber: '',
+    preferredVehicleType: 'BUS',
+  },
+  emergencyContact: {
+    contactName: '',
+    phoneNumber: '',
+    relationship: 'Parent',
+  },
+  documents: {
+    DRIVING_LICENSE: null,
+    DRIVER_PHOTO: null,
+    IDENTITY_DOC: null,
+  },
+  individualVehicleDetails: {
+    vehicleType: 'BUS',
+    registrationNumber: '',
+    vehicleModel: '',
+    ownershipStatus: 'OWNED',
+    rcNumber: '',
+    insuranceNumber: '',
+    permitOrFitnessNumber: '',
+  },
+  agencySelection: null,
+  applicationStatus: 'DRAFT',
+  agencyMembershipStatus: 'NOT_JOINED',
+  submittedAt: null,
+  estimatedReviewTime: null,
+  verificationRejectionReason: null,
+  readinessConfirmed: false,
+  approvedVehiclesCount: 0,
+  serverDriverProfile: null,
+  serverVerification: null,
+};
 
 export function canAccessDriverReadiness(data: DriverOnboardingData): boolean {
   if (data.applicationStatus !== 'APPROVED') return false;
-  if (data.driverType === 'INDIVIDUAL') return true;
+  if (data.driverType === 'INDIVIDUAL') {
+    return Boolean(
+      data.serverDriverProfile?.isPlatformApproved &&
+        data.serverDriverProfile.workflowStatus === 'APPROVED',
+    );
+  }
   if (data.driverType === 'AGENCY') {
-    return data.agencyMembershipStatus === 'APPROVED';
+    return (
+      data.agencyMembershipStatus === 'APPROVED' &&
+      Boolean(
+        data.serverDriverProfile?.agencyAssociations.some(
+          (a) =>
+            a.isActive &&
+            a.approvalStatus === 'VERIFIED' &&
+            a.onboardingStatus === 'APPROVED',
+        ),
+      )
+    );
   }
   return false;
 }
 
 export function canAccessDriverDashboard(data: DriverOnboardingData): boolean {
-  return canAccessDriverReadiness(data) && data.readinessConfirmed;
+  return canAccessDriverReadiness(data);
 }
 
-export function getDriverResumeDestination(
-  data: DriverOnboardingData,
-): AppRoutePath {
+export function canPublishDriverJourneys(data: DriverOnboardingData): boolean {
+  if (!canAccessDriverDashboard(data)) return false;
+  if (data.driverType === 'INDIVIDUAL') {
+    return (data.approvedVehiclesCount ?? 0) > 0;
+  }
+  if (data.driverType === 'AGENCY') {
+    const canPublishAssoc = Boolean(
+      data.serverDriverProfile?.agencyAssociations.some(
+        (a) =>
+          a.isActive &&
+          a.approvalStatus === 'VERIFIED' &&
+          a.onboardingStatus === 'APPROVED' &&
+          a.canPublishJourneys,
+      ),
+    );
+    return canPublishAssoc && (data.approvedVehiclesCount ?? 0) > 0;
+  }
+  return false;
+}
+
+export function getDriverResumeDestination(data: DriverOnboardingData): AppRoutePath {
   if (data.applicationStatus === 'DRAFT') {
     return APP_ROUTES.driver.onboarding;
   }
-
   if (data.applicationStatus !== 'APPROVED') {
-    return APP_ROUTES.driver.status;
+    return data.driverType === 'AGENCY'
+      ? APP_ROUTES.driver.agencyStatus
+      : APP_ROUTES.driver.status;
   }
-
-  if (
-    data.driverType === 'AGENCY' &&
-    data.agencyMembershipStatus !== 'APPROVED'
-  ) {
+  if (data.driverType === 'AGENCY' && data.agencyMembershipStatus !== 'APPROVED') {
     return APP_ROUTES.driver.agencyStatus;
   }
-
   if (!data.readinessConfirmed) {
     return APP_ROUTES.driver.readiness;
   }
-
   return APP_ROUTES.driver.dashboard;
 }
+
+interface DriverOnboardingContextValue {
+  data: DriverOnboardingData;
+  hydrated: boolean;
+  serverError: string | null;
+  editReturnToReview: boolean;
+  currentStepNumber: number;
+  totalSteps: number;
+  goToStep: (step: DriverOnboardingStep, options?: { fromReview?: boolean }) => void;
+  startEditFromReview: (step: DriverOnboardingStep) => void;
+  saveBasicDetails: (details: DriverBasicDetails) => void;
+  saveDriverType: (driverType: DriverType) => void;
+  saveAgencySelection: (agency: AgencySelectionData) => void;
+  saveDetailsAndDocuments: (payload: {
+    drivingDetails: DriverExperienceAndLicense;
+    emergencyContact: DriverEmergencyContact;
+    individualVehicleDetails?: IndividualVehicleDetails;
+  }) => void;
+  setDocumentItem: (kind: DriverDocumentKind, doc: UploadedDocumentItem | null) => void;
+  markSubmitted: (payload: {
+    applicationStatus: DriverVerificationStatus;
+    agencyMembershipStatus: AgencyMembershipStatus;
+    submittedAt: string;
+    estimatedReviewTime: string;
+    driverProfile?: DriverProfileDto;
+  }) => void;
+  applyServerRestoreSummary: (summary: SessionRestoreSummary) => void;
+  syncFromServer: () => Promise<void>;
+  confirmReadiness: () => void;
+  requestAgencyReapply: () => void;
+  resetOnboardingDraft: () => void;
+}
+
+const DriverOnboardingContext = createContext<DriverOnboardingContextValue | null>(null);
 
 export function DriverOnboardingProvider({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const { state: authState, hydrated: authHydrated } = useAuthSession();
-  const [data, setData] = useState<DriverOnboardingData>(
-    createInitialOnboardingData,
-  );
-  const [hydrated, setHydrated] = useState(false);
+  const {
+    hydrated: sessionHydrated,
+    sessionStatus,
+    user,
+    driverProfile,
+    setDriverProfile,
+    refreshServerSession,
+  } = useAuthSession();
+
+  const [data, setData] = useState<DriverOnboardingData>(INITIAL_DATA);
+  const [driverHydrated, setDriverHydrated] = useState(false);
+  const [serverError, setServerError] = useState<string | null>(null);
   const [editReturnToReview, setEditReturnToReview] = useState(false);
 
+  const syncFromServer = useCallback(async () => {
+    if (sessionStatus !== 'authenticated') {
+      setData(INITIAL_DATA);
+      setServerError(null);
+      return;
+    }
+
+    const res = await driverOnboardingService.fetchDriverState();
+    if (!res.ok || !res.data) {
+      setServerError(
+        res.error ?? 'Unable to load driver onboarding status from server.',
+      );
+      return;
+    }
+
+    setServerError(null);
+    setDriverProfile(res.data.driverProfile);
+    setData((prev) =>
+      buildServerDriverSnapshot({
+        user,
+        driverProfile: res.data!.driverProfile,
+        verification: res.data!.verification,
+        approvedVehiclesCount: res.data!.approvedVehiclesCount,
+        currentDraft: prev,
+      }),
+    );
+  }, [sessionStatus, setDriverProfile, user]);
+
   useEffect(() => {
+    // Purge legacy client-only storage so local storage cannot forge verification or approval state.
     try {
-      const raw = window.localStorage.getItem(DRIVER_ONBOARDING_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<DriverOnboardingData>;
-        if (parsed && typeof parsed === 'object') {
-          const base = createInitialOnboardingData();
-          setData({
-            ...base,
-            ...parsed,
-            basicDetails: { ...base.basicDetails, ...parsed.basicDetails },
-            drivingDetails: { ...base.drivingDetails, ...parsed.drivingDetails },
-            emergencyContact: {
-              ...base.emergencyContact,
-              ...parsed.emergencyContact,
-            },
-            individualVehicleDetails: {
-              ...base.individualVehicleDetails,
-              ...parsed.individualVehicleDetails,
-            },
-            documents: {
-              ...base.documents,
-              ...parsed.documents,
-            },
-          });
-        }
-      }
+      window.localStorage.removeItem(LEGACY_STORAGE_KEY);
     } catch {
-      // Ignore malformed draft storage
-    } finally {
-      setHydrated(true);
+      // Ignore storage errors
     }
   }, []);
 
-  // Seed name/phone from shared auth session when empty
   useEffect(() => {
-    if (!hydrated || !authHydrated) return;
+    if (!sessionHydrated) return;
 
-    setData((prev) => {
-      const nextName =
-        prev.basicDetails.fullName || authState.profile?.fullName || '';
-      const rawPhone =
-        prev.basicDetails.mobileNumber ||
-        authState.verifiedPhoneNumber ||
-        authState.profile?.phoneNumber ||
-        '';
-      const nextPhone = normalizeIndianPhoneDigits(rawPhone);
-      const nextEmergency =
-        prev.emergencyContact.phoneNumber ||
-        (authState.profile?.emergencyContact
-          ? normalizeIndianPhoneDigits(authState.profile.emergencyContact)
-          : '');
+    if (sessionStatus !== 'authenticated') {
+      setData(INITIAL_DATA);
+      setServerError(null);
+      setDriverHydrated(true);
+      return;
+    }
 
-      if (
-        nextName === prev.basicDetails.fullName &&
-        nextPhone === prev.basicDetails.mobileNumber &&
-        nextEmergency === prev.emergencyContact.phoneNumber
-      ) {
-        return prev;
-      }
-
-      return {
-        ...prev,
-        basicDetails: {
-          ...prev.basicDetails,
-          fullName: nextName,
-          mobileNumber: nextPhone,
-        },
-        emergencyContact: {
-          ...prev.emergencyContact,
-          phoneNumber: nextEmergency,
-        },
-      };
-    });
-  }, [
-    hydrated,
-    authHydrated,
-    authState.profile,
-    authState.verifiedPhoneNumber,
-  ]);
-
-  const updateAndPersist = useCallback(
-    (updater: (prev: DriverOnboardingData) => DriverOnboardingData) => {
-      setData((prev) => {
-        const next = updater(prev);
-        try {
-          window.localStorage.setItem(
-            DRIVER_ONBOARDING_STORAGE_KEY,
-            JSON.stringify(sanitizeForLocalStorage(next)),
+    const controller = new AbortController();
+    void driverOnboardingService
+      .fetchDriverState(controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        if (res.ok && res.data) {
+          setServerError(null);
+          setData((prev) =>
+            buildServerDriverSnapshot({
+              user,
+              driverProfile: res.data!.driverProfile ?? driverProfile,
+              verification: res.data!.verification,
+              approvedVehiclesCount: res.data!.approvedVehiclesCount,
+              currentDraft: prev,
+            }),
           );
-        } catch {
-          // Ignore quota errors
+        } else {
+          setServerError(res.error ?? null);
+          setData((prev) =>
+            buildServerDriverSnapshot({
+              user,
+              driverProfile,
+              verification: null,
+              approvedVehiclesCount: 0,
+              currentDraft: prev,
+            }),
+          );
         }
-        return next;
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setDriverHydrated(true);
+        }
       });
-    },
-    [],
-  );
 
-  const stepOrder = useMemo<readonly DriverOnboardingStep[]>(() => {
-    return data.driverType === 'INDIVIDUAL'
-      ? STEP_ORDER_INDIVIDUAL
-      : STEP_ORDER_AGENCY;
+    return () => controller.abort();
+  }, [driverProfile, sessionHydrated, sessionStatus, user]);
+
+  const totalSteps = useMemo(() => {
+    return data.driverType === 'INDIVIDUAL' ? 4 : 5;
   }, [data.driverType]);
 
   const currentStepNumber = useMemo(() => {
-    const idx = stepOrder.indexOf(data.currentStep);
-    return idx >= 0 ? idx + 1 : 1;
-  }, [stepOrder, data.currentStep]);
+    if (data.currentStep === 'BASIC_DETAILS') return 1;
+    if (data.currentStep === 'DRIVER_TYPE') return 2;
+    if (data.driverType === 'INDIVIDUAL') {
+      if (data.currentStep === 'DETAILS_DOCUMENTS') return 3;
+      return 4;
+    }
+    if (data.currentStep === 'AGENCY_SELECTION') return 3;
+    if (data.currentStep === 'DETAILS_DOCUMENTS') return 4;
+    return 5;
+  }, [data.currentStep, data.driverType]);
 
   const goToStep = useCallback(
     (step: DriverOnboardingStep, options?: { fromReview?: boolean }) => {
       if (options?.fromReview !== undefined) {
         setEditReturnToReview(options.fromReview);
-      } else if (step === 'REVIEW') {
-        setEditReturnToReview(false);
       }
-      updateAndPersist((prev) => ({
-        ...prev,
-        currentStep: step,
-      }));
+      setData((prev) => ({ ...prev, currentStep: step }));
     },
-    [updateAndPersist],
+    [],
   );
 
+  const startEditFromReview = useCallback((step: DriverOnboardingStep) => {
+    setEditReturnToReview(true);
+    setData((prev) => ({ ...prev, currentStep: step }));
+  }, []);
+
   const saveBasicDetails = useCallback(
-    (details: DriverBasicDetails) => {
-      const shouldReturn = editReturnToReview;
+    (basicDetails: DriverBasicDetails) => {
+      setData((prev) => {
+        const completed = new Set(prev.completedSteps);
+        completed.add('BASIC_DETAILS');
+        return {
+          ...prev,
+          basicDetails,
+          completedSteps: Array.from(completed),
+          currentStep: editReturnToReview ? 'REVIEW' : 'DRIVER_TYPE',
+        };
+      });
       setEditReturnToReview(false);
-      updateAndPersist((prev) => ({
-        ...prev,
-        basicDetails: details,
-        completedSteps: Array.from(
-          new Set<DriverOnboardingStep>([...prev.completedSteps, 'BASIC_DETAILS']),
-        ),
-        currentStep: shouldReturn ? 'REVIEW' : 'DRIVER_TYPE',
-      }));
     },
-    [editReturnToReview, updateAndPersist],
+    [editReturnToReview],
   );
 
   const saveDriverType = useCallback(
     (driverType: DriverType) => {
-      const shouldReturn = editReturnToReview;
-      setEditReturnToReview(false);
-      updateAndPersist((prev) => {
-        const changedType = prev.driverType !== null && prev.driverType !== driverType;
-        // If changing from INDIVIDUAL -> AGENCY while returning from Review, require agency selection before Review
-        const nextStep: DriverOnboardingStep =
-          shouldReturn &&
-          (!changedType || driverType === 'INDIVIDUAL' || prev.agencySelection !== null)
-            ? 'REVIEW'
-            : 'DETAILS_DOCUMENTS';
+      setData((prev) => {
+        const completed = new Set(prev.completedSteps);
+        completed.add('DRIVER_TYPE');
+        const nextStep: DriverOnboardingStep = editReturnToReview
+          ? 'REVIEW'
+          : driverType === 'INDIVIDUAL'
+            ? 'DETAILS_DOCUMENTS'
+            : 'AGENCY_SELECTION';
 
         return {
           ...prev,
           driverType,
-          agencyMembershipStatus:
-            driverType === 'INDIVIDUAL' ? 'NOT_JOINED' : prev.agencyMembershipStatus,
-          completedSteps: Array.from(
-            new Set<DriverOnboardingStep>([...prev.completedSteps, 'DRIVER_TYPE']),
-          ),
+          completedSteps: Array.from(completed),
           currentStep: nextStep,
         };
       });
+      setEditReturnToReview(false);
     },
-    [editReturnToReview, updateAndPersist],
+    [editReturnToReview],
+  );
+
+  const saveAgencySelection = useCallback(
+    (agencySelection: AgencySelectionData) => {
+      setData((prev) => {
+        const completed = new Set(prev.completedSteps);
+        completed.add('AGENCY_SELECTION');
+        return {
+          ...prev,
+          driverType: 'AGENCY',
+          agencySelection,
+          agencyMembershipStatus:
+            prev.agencyMembershipStatus === 'APPROVED' ? 'APPROVED' : 'PENDING',
+          completedSteps: Array.from(completed),
+          currentStep: editReturnToReview ? 'REVIEW' : 'DETAILS_DOCUMENTS',
+        };
+      });
+      setEditReturnToReview(false);
+    },
+    [editReturnToReview],
   );
 
   const saveDetailsAndDocuments = useCallback(
@@ -330,204 +382,139 @@ export function DriverOnboardingProvider({
       emergencyContact: DriverEmergencyContact;
       individualVehicleDetails?: IndividualVehicleDetails;
     }) => {
-      const shouldReturn = editReturnToReview;
-      setEditReturnToReview(false);
-      updateAndPersist((prev) => {
-        const nextStep: DriverOnboardingStep = shouldReturn
-          ? 'REVIEW'
-          : prev.driverType === 'AGENCY'
-            ? 'AGENCY_SELECTION'
-            : 'REVIEW';
-
+      setData((prev) => {
+        const completed = new Set(prev.completedSteps);
+        completed.add('DETAILS_DOCUMENTS');
         return {
           ...prev,
           drivingDetails: payload.drivingDetails,
           emergencyContact: payload.emergencyContact,
           individualVehicleDetails:
             payload.individualVehicleDetails ?? prev.individualVehicleDetails,
-          completedSteps: Array.from(
-            new Set<DriverOnboardingStep>([
-              ...prev.completedSteps,
-              'DETAILS_DOCUMENTS',
-            ]),
-          ),
-          currentStep: nextStep,
+          completedSteps: Array.from(completed),
+          currentStep: 'REVIEW',
         };
       });
+      setEditReturnToReview(false);
     },
-    [editReturnToReview, updateAndPersist],
+    [],
   );
 
   const setDocumentItem = useCallback(
-    (kind: DriverDocumentKind, item: UploadedDocumentItem | null) => {
-      updateAndPersist((prev) => ({
+    (kind: DriverDocumentKind, doc: UploadedDocumentItem | null) => {
+      setData((prev) => ({
         ...prev,
         documents: {
           ...prev.documents,
-          [kind]: item,
+          [kind]: doc,
         },
       }));
     },
-    [updateAndPersist],
+    [],
   );
-
-  const saveAgencySelection = useCallback(
-    (agency: AgencySelectionData) => {
-      setEditReturnToReview(false);
-      updateAndPersist((prev) => ({
-        ...prev,
-        agencySelection: {
-          ...agency,
-          requestedAt: agency.requestedAt ?? new Date().toISOString(),
-        },
-        completedSteps: Array.from(
-          new Set<DriverOnboardingStep>([
-            ...prev.completedSteps,
-            'AGENCY_SELECTION',
-          ]),
-        ),
-        currentStep: 'REVIEW',
-      }));
-    },
-    [updateAndPersist],
-  );
-
-  const requestAgencyReapply = useCallback(() => {
-    updateAndPersist((prev) => ({
-      ...prev,
-      agencyMembershipStatus: 'NOT_JOINED',
-      applicationStatus:
-        prev.applicationStatus === 'DRAFT' ? 'DRAFT' : prev.applicationStatus,
-      currentStep: 'AGENCY_SELECTION',
-    }));
-  }, [updateAndPersist]);
 
   const markSubmitted = useCallback(
     (payload: {
       applicationStatus: DriverVerificationStatus;
       agencyMembershipStatus: AgencyMembershipStatus;
       submittedAt: string;
-      estimatedReviewTime: string | null;
+      estimatedReviewTime: string;
+      driverProfile?: DriverProfileDto;
     }) => {
-      updateAndPersist((prev) => ({
+      if (payload.driverProfile) {
+        setDriverProfile(payload.driverProfile);
+      }
+      setData((prev) => ({
         ...prev,
         applicationStatus: payload.applicationStatus,
         agencyMembershipStatus: payload.agencyMembershipStatus,
         submittedAt: payload.submittedAt,
         estimatedReviewTime: payload.estimatedReviewTime,
-        verificationRejectionReason: null,
-        completedSteps: Array.from(
-          new Set<DriverOnboardingStep>([...prev.completedSteps, 'REVIEW']),
-        ),
+        serverDriverProfile: payload.driverProfile ?? prev.serverDriverProfile,
       }));
+      void refreshServerSession();
     },
-    [updateAndPersist],
+    [refreshServerSession, setDriverProfile],
   );
 
-  const setQaVerificationStatus = useCallback(
-    (status: DriverVerificationStatus, rejectionReason?: string | null) => {
-      updateAndPersist((prev) => ({
-        ...prev,
-        applicationStatus: status,
-        verificationRejectionReason:
-          status === 'REJECTED' || status === 'ACTION_REQUIRED'
-            ? rejectionReason ??
-              'Driving licence scan appeared blurry. Please re-upload a clear copy.'
-            : null,
-        readinessConfirmed:
-          status === 'APPROVED' ? prev.readinessConfirmed : false,
-      }));
+  const applyServerRestoreSummary = useCallback(
+    (summary: SessionRestoreSummary) => {
+      setDriverProfile(summary.driverProfile);
+      setData((prev) =>
+        buildServerDriverSnapshot({
+          user,
+          driverProfile: summary.driverProfile,
+          verification: summary.verification,
+          approvedVehiclesCount: summary.approvedVehiclesCount,
+          currentDraft: prev,
+        }),
+      );
     },
-    [updateAndPersist],
-  );
-
-  const setQaAgencyMembershipStatus = useCallback(
-    (status: AgencyMembershipStatus, rejectionReason?: string | null) => {
-      updateAndPersist((prev) => ({
-        ...prev,
-        agencyMembershipStatus: status,
-        agencySelection: prev.agencySelection
-          ? {
-              ...prev.agencySelection,
-              approvedAt:
-                status === 'APPROVED' ? new Date().toISOString() : undefined,
-              assignedVehicleLabel:
-                status === 'APPROVED' ? 'Bus · UP93 AB 1234 (Demo)' : undefined,
-              assignedRouteLabel:
-                status === 'APPROVED'
-                  ? 'Jhansi Gate ↔ SRGI Campus (Demo)'
-                  : undefined,
-              rejectionReason:
-                status === 'REJECTED'
-                  ? rejectionReason ??
-                    'Agency fleet roster is currently full for this shift.'
-                  : undefined,
-            }
-          : null,
-        readinessConfirmed:
-          status === 'APPROVED' ? prev.readinessConfirmed : false,
-      }));
-    },
-    [updateAndPersist],
+    [setDriverProfile, user],
   );
 
   const confirmReadiness = useCallback(() => {
-    updateAndPersist((prev) => ({
+    setData((prev) => ({
       ...prev,
-      readinessConfirmed: true,
+      readinessConfirmed: canAccessDriverReadiness(prev),
     }));
-  }, [updateAndPersist]);
+  }, []);
+
+  const requestAgencyReapply = useCallback(() => {
+    setData((prev) => ({
+      ...prev,
+      currentStep: 'AGENCY_SELECTION',
+    }));
+  }, []);
 
   const resetOnboardingDraft = useCallback(() => {
+    setData(INITIAL_DATA);
     setEditReturnToReview(false);
-    const fresh = createInitialOnboardingData();
-    setData(fresh);
-    try {
-      window.localStorage.removeItem(DRIVER_ONBOARDING_STORAGE_KEY);
-    } catch {
-      // Ignore
-    }
   }, []);
 
   const value = useMemo<DriverOnboardingContextValue>(
     () => ({
       data,
-      hydrated,
+      hydrated: sessionHydrated && driverHydrated,
+      serverError,
       editReturnToReview,
-      stepOrder,
       currentStepNumber,
-      totalSteps: stepOrder.length,
+      totalSteps,
       goToStep,
+      startEditFromReview,
       saveBasicDetails,
       saveDriverType,
+      saveAgencySelection,
       saveDetailsAndDocuments,
       setDocumentItem,
-      saveAgencySelection,
-      requestAgencyReapply,
       markSubmitted,
-      setQaVerificationStatus,
-      setQaAgencyMembershipStatus,
+      applyServerRestoreSummary,
+      syncFromServer,
       confirmReadiness,
+      requestAgencyReapply,
       resetOnboardingDraft,
     }),
     [
-      data,
-      hydrated,
-      editReturnToReview,
-      stepOrder,
-      currentStepNumber,
-      goToStep,
-      saveBasicDetails,
-      saveDriverType,
-      saveDetailsAndDocuments,
-      setDocumentItem,
-      saveAgencySelection,
-      requestAgencyReapply,
-      markSubmitted,
-      setQaVerificationStatus,
-      setQaAgencyMembershipStatus,
+      applyServerRestoreSummary,
       confirmReadiness,
+      currentStepNumber,
+      data,
+      driverHydrated,
+      editReturnToReview,
+      goToStep,
+      markSubmitted,
+      requestAgencyReapply,
       resetOnboardingDraft,
+      saveAgencySelection,
+      saveBasicDetails,
+      saveDetailsAndDocuments,
+      saveDriverType,
+      serverError,
+      sessionHydrated,
+      setDocumentItem,
+      startEditFromReview,
+      syncFromServer,
+      totalSteps,
     ],
   );
 
@@ -547,4 +534,3 @@ export function useDriverOnboarding(): DriverOnboardingContextValue {
   }
   return ctx;
 }
-

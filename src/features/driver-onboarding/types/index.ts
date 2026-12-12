@@ -1,3 +1,8 @@
+import type {
+  DriverProfileDto,
+  DriverVerificationDto,
+} from '@ishaara/shared-types';
+
 export type DriverType = 'INDIVIDUAL' | 'AGENCY';
 
 export type DriverVerificationStatus =
@@ -121,6 +126,9 @@ export interface DriverOnboardingData {
   estimatedReviewTime: string | null;
   verificationRejectionReason: string | null;
   readinessConfirmed: boolean;
+  approvedVehiclesCount?: number;
+  serverDriverProfile?: DriverProfileDto | null;
+  serverVerification?: DriverVerificationDto | null;
 }
 
 export interface SessionRestoreStepState {
