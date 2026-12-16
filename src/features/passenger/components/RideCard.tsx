@@ -86,7 +86,11 @@ export function RideCard({ ride }: RideCardProps) {
               <span>•</span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', color: '#11152f', fontWeight: 700 }}>
                 <Star size={13} fill="#f59e0b" color="#f59e0b" aria-hidden="true" />
-                {ride.driverRating.toFixed(1)} ({ride.reviewCount})
+                {ride.driverRating !== null
+                  ? `${ride.driverRating.toFixed(1)} (${ride.reviewCount})`
+                  : ride.providerType === 'AGENCY'
+                    ? ride.agencyDisplayName ?? 'Agency Ride'
+                    : 'Individual'}
               </span>
               <span
                 style={{

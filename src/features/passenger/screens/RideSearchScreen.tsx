@@ -11,23 +11,26 @@ import {
   Clock,
   MapPin,
   Mic,
-  Search,
 } from 'lucide-react';
+import type { RoutePreviewResultDto } from '@ishaara/shared-types';
+import { GoogleMapView, type MapMarkerInput } from '@/components/maps/GoogleMapView';
+import {
+  PlacesAutocompleteInput,
+  type SelectedPlaceValue,
+} from '@/components/maps/PlacesAutocompleteInput';
 import { PageContainer } from '@/components/common/PageContainer';
 import { AuthRouteGate } from '@/components/auth/AuthRouteGate';
 import { APP_ROUTES } from '@/config/routes';
 import { useAuthGuard } from '@/features/auth/hooks/useAuthGuard';
-import { CAMPUS_STOPS, SUGGESTED_STOP_IDS } from '../data/mockPassengerData';
+import { webApiClient } from '@/lib/api-client';
+import { CAMPUS_STOPS, SUGGESTED_STOP_IDS } from '../data/campusCatalog';
 import { PassengerAppShell } from '../components/PassengerAppShell';
 import commonStyles from '../components/PassengerCommon.module.css';
 import { usePassenger } from '../hooks/usePassenger';
-import {
-  filterStops,
-  validateSearchQuery,
-} from '../services/passengerService';
+import { validateSearchQuery } from '../services/passengerService';
 import type { CampusStop } from '../types';
 
-const DATE_OPTIONS = ['Today, 12 Oct', 'Tomorrow, 13 Oct', 'Wed, 14 Oct'] as const;
+const DATE_OPTIONS = ['Today', 'Tomorrow'] as const;
 const TIME_OPTIONS = [
   'Leaving now',
   '09:30 AM',
@@ -54,11 +57,63 @@ export function RideSearchScreen() {
   const [activeField, setActiveField] = useState<'PICKUP' | 'DESTINATION'>(
     'DESTINATION',
   );
-  const [filterText, setFilterText] = useState('');
+  const [placeInputText, setPlaceInputText] = useState('');
+  const [routePreview, setRoutePreview] = useState<RoutePreviewResultDto | null>(null);
+  const [routePreviewError, setRoutePreviewError] = useState<string | null>(null);
+  const [routePreviewLoading, setRoutePreviewLoading] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [speechSupported, setSpeechSupported] = useState(false);
   const [voiceListening, setVoiceListening] = useState(false);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!guard.authorized) return;
+    const pLat = searchQuery.pickupCoordinates.latitude;
+    const pLng = searchQuery.pickupCoordinates.longitude;
+    const dLat = searchQuery.destinationCoordinates.latitude;
+    const dLng = searchQuery.destinationCoordinates.longitude;
+    if (Math.abs(pLat - dLat) < 0.0005 && Math.abs(pLng - dLng) < 0.0005) {
+      setRoutePreview(null);
+      setRoutePreviewError(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    setRoutePreviewLoading(true);
+    setRoutePreviewError(null);
+
+    void webApiClient.maps
+      .previewRoute(
+        {
+          origin: searchQuery.pickupCoordinates,
+          destination: searchQuery.destinationCoordinates,
+        },
+        controller.signal,
+      )
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setRoutePreview(res);
+        }
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) return;
+        setRoutePreview(null);
+        setRoutePreviewError(
+          err instanceof Error ? err.message : 'Unable to calculate route preview right now.',
+        );
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setRoutePreviewLoading(false);
+        }
+      });
+
+    return () => controller.abort();
+  }, [
+    guard.authorized,
+    searchQuery.destinationCoordinates,
+    searchQuery.pickupCoordinates,
+  ]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -73,29 +128,69 @@ export function RideSearchScreen() {
     return <AuthRouteGate guard={guard} targetName="Ride Search" />;
   }
 
-  const matchingStops = filterStops(filterText);
   const suggestedStops = SUGGESTED_STOP_IDS.map((id) =>
     CAMPUS_STOPS.find((s) => s.id === id),
   ).filter((s): s is CampusStop => Boolean(s));
 
-  const applyStopSelection = (stop: CampusStop) => {
+  const presetPlaces: SelectedPlaceValue[] = CAMPUS_STOPS.map((stop) => ({
+    placeId: stop.id,
+    label: stop.name,
+    area: stop.area,
+    coordinates: { latitude: stop.latitude, longitude: stop.longitude },
+  }));
+
+  const mapMarkers: MapMarkerInput[] = [
+    {
+      id: 'search-pickup',
+      latitude: searchQuery.pickupCoordinates.latitude,
+      longitude: searchQuery.pickupCoordinates.longitude,
+      title: searchQuery.pickupName,
+      label: 'P',
+      kind: 'pickup',
+    },
+    {
+      id: 'search-destination',
+      latitude: searchQuery.destinationCoordinates.latitude,
+      longitude: searchQuery.destinationCoordinates.longitude,
+      title: searchQuery.destinationName,
+      label: 'D',
+      kind: 'destination',
+    },
+  ];
+
+  const applyPlaceSelection = (place: SelectedPlaceValue) => {
     setValidationError(null);
-    recordRecentStop(stop.id);
     if (activeField === 'PICKUP') {
       updateSearchQuery({
-        pickupId: stop.id,
-        pickupName: stop.name,
-        pickupArea: stop.area,
+        pickupId: place.placeId ?? `place-${Date.now()}`,
+        pickupName: place.label,
+        pickupArea: place.area,
+        pickupCoordinates: place.coordinates,
       });
       setActiveField('DESTINATION');
     } else {
       updateSearchQuery({
-        destinationId: stop.id,
-        destinationName: stop.name,
-        destinationArea: stop.area,
+        destinationId: place.placeId ?? `place-${Date.now()}`,
+        destinationName: place.label,
+        destinationArea: place.area,
+        destinationCoordinates: place.coordinates,
       });
     }
-    setFilterText('');
+    setPlaceInputText('');
+  };
+
+  const applyStopSelection = (stop: CampusStop) => {
+    setValidationError(null);
+    recordRecentStop(stop.id);
+    applyPlaceSelection({
+      placeId: stop.id,
+      label: stop.name,
+      area: stop.area,
+      coordinates: {
+        latitude: stop.latitude,
+        longitude: stop.longitude,
+      },
+    });
   };
 
   const handleVoiceSearch = () => {
@@ -129,7 +224,7 @@ export function RideSearchScreen() {
     rec.onresult = (event) => {
       const spoken = event.results?.[0]?.[0]?.transcript ?? '';
       if (spoken) {
-        setFilterText(spoken);
+        setPlaceInputText(spoken);
         setVoiceNotice(`Recognized: "${spoken}"`);
       }
       setVoiceListening(false);
@@ -146,9 +241,9 @@ export function RideSearchScreen() {
 
   const handleSearchSubmit = (event: React.FormEvent) => {
     event.preventDefault();
-    const check = validateSearchQuery(searchQuery);
-    if (!check.valid) {
-      setValidationError(check.error ?? 'Check pickup and destination.');
+    const validationErr = validateSearchQuery(searchQuery);
+    if (validationErr) {
+      setValidationError(validationErr);
       return;
     }
     setValidationError(null);
@@ -385,164 +480,102 @@ export function RideSearchScreen() {
               </div>
             </section>
 
-            {/* Filter Input */}
+            {/* Google Places API (New) Autocomplete */}
+            <section className={commonStyles.card}>
+              <PlacesAutocompleteInput
+                label={
+                  activeField === 'PICKUP'
+                    ? 'Search Pickup Location (Places API)'
+                    : 'Search Destination (Places API)'
+                }
+                value={placeInputText}
+                placeholder={`Type place or landmark for ${activeField === 'PICKUP' ? 'pickup' : 'destination'}...`}
+                locationBias={searchQuery.pickupCoordinates}
+                allowCurrentLocation={activeField === 'PICKUP'}
+                presetLocations={presetPlaces}
+                onInputChange={setPlaceInputText}
+                onSelectPlace={applyPlaceSelection}
+              />
+            </section>
+
+            {/* Interactive Map + Routes API Distance & ETA Preview */}
+            <section className={commonStyles.card} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <h2 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 800 }}>
+                  Route Preview
+                </h2>
+                {routePreview ? (
+                  <span className={commonStyles.pillViolet}>
+                    {(routePreview.distanceMeters / 1000).toFixed(1)} km · ~
+                    {Math.max(1, Math.round(routePreview.durationSeconds / 60))} min
+                    {routePreview.isMock ? ' (mock-dev)' : ''}
+                  </span>
+                ) : routePreviewLoading ? (
+                  <span style={{ fontSize: '0.78rem', color: '#777b9b', fontWeight: 600 }}>
+                    Calculating route...
+                  </span>
+                ) : null}
+              </div>
+
+              {routePreviewError ? (
+                <div className={commonStyles.feedbackBannerError} role="alert">
+                  {routePreviewError}
+                </div>
+              ) : null}
+
+              <GoogleMapView
+                markers={mapMarkers}
+                routePath={routePreview?.geometry.coordinates}
+                height={220}
+                ariaLabel="Pickup and destination Google Map preview"
+              />
+            </section>
+
             <div
               style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '10px',
-                padding: '12px 16px',
-                borderRadius: '16px',
-                backgroundColor: '#eef0ff',
-                border: '1px solid #dde0f8',
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+                gap: '16px',
               }}
             >
-              <Search size={18} color="#4035f5" aria-hidden="true" />
-              <input
-                type="text"
-                value={filterText}
-                onChange={(e) => setFilterText(e.target.value)}
-                placeholder={`Search stop or area for ${activeField === 'PICKUP' ? 'pickup' : 'destination'}...`}
-                aria-label="Search stop or area"
-                style={{
-                  border: 0,
-                  background: 'transparent',
-                  width: '100%',
-                  fontSize: '0.95rem',
-                  fontWeight: 600,
-                  color: '#11152f',
-                  outline: 'none',
-                }}
-              />
-            </div>
-
-            {filterText.trim() ? (
+              {/* Recent Searches */}
               <section className={commonStyles.card}>
-                <h2 style={{ margin: '0 0 10px', fontSize: '0.95rem', fontWeight: 800 }}>
-                  Matching Stops ({matchingStops.length})
-                </h2>
-                {matchingStops.length === 0 ? (
-                  <p style={{ margin: 0, fontSize: '0.875rem', color: '#777b9b' }}>
-                    No stops match &ldquo;{filterText}&rdquo;.
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    marginBottom: '10px',
+                  }}
+                >
+                  <h2 style={{ margin: 0, fontSize: '1rem', fontWeight: 800 }}>
+                    Recent Searches
+                  </h2>
+                  {recentSearches.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={clearRecentSearches}
+                      style={{
+                        border: 0,
+                        background: 'transparent',
+                        color: '#4035f5',
+                        fontSize: '0.8125rem',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Clear All
+                    </button>
+                  ) : null}
+                </div>
+
+                {recentSearches.length === 0 ? (
+                  <p style={{ margin: 0, fontSize: '0.84375rem', color: '#777b9b' }}>
+                    No recent stop searches. Select from Suggested stops to fill.
                   </p>
                 ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                    {matchingStops.map((stop) => (
-                      <button
-                        key={stop.id}
-                        type="button"
-                        onClick={() => applyStopSelection(stop)}
-                        style={{
-                          width: '100%',
-                          textAlign: 'left',
-                          padding: '10px 8px',
-                          border: 0,
-                          borderBottom: '1px solid #f0f2fb',
-                          backgroundColor: 'transparent',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <span style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                          <MapPin size={16} color="#4035f5" aria-hidden="true" />
-                          <span>
-                            <strong style={{ display: 'block', color: '#11152f' }}>
-                              {stop.name}
-                            </strong>
-                            <span style={{ fontSize: '0.78rem', color: '#777b9b' }}>
-                              {stop.area}
-                            </span>
-                          </span>
-                        </span>
-                        <ChevronRight size={16} color="#777b9b" aria-hidden="true" />
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </section>
-            ) : (
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-                  gap: '16px',
-                }}
-              >
-                {/* Recent Searches */}
-                <section className={commonStyles.card}>
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      marginBottom: '10px',
-                    }}
-                  >
-                    <h2 style={{ margin: 0, fontSize: '1rem', fontWeight: 800 }}>
-                      Recent Searches
-                    </h2>
-                    {recentSearches.length > 0 ? (
-                      <button
-                        type="button"
-                        onClick={clearRecentSearches}
-                        style={{
-                          border: 0,
-                          background: 'transparent',
-                          color: '#4035f5',
-                          fontSize: '0.8125rem',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                        }}
-                      >
-                        Clear All
-                      </button>
-                    ) : null}
-                  </div>
-
-                  {recentSearches.length === 0 ? (
-                    <p style={{ margin: 0, fontSize: '0.84375rem', color: '#777b9b' }}>
-                      No recent stop searches. Select from Suggested stops to fill.
-                    </p>
-                  ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column' }}>
-                      {recentSearches.map((stop) => (
-                        <button
-                          key={stop.id}
-                          type="button"
-                          onClick={() => applyStopSelection(stop)}
-                          style={{
-                            width: '100%',
-                            textAlign: 'left',
-                            padding: '11px 4px',
-                            border: 0,
-                            borderBottom: '1px solid #f0f2fb',
-                            backgroundColor: 'transparent',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            cursor: 'pointer',
-                          }}
-                        >
-                          <span style={{ display: 'flex', alignItems: 'center', gap: '10px', fontWeight: 600, color: '#11152f' }}>
-                            <Clock size={16} color="#777b9b" aria-hidden="true" />
-                            <span>{stop.name}</span>
-                          </span>
-                          <ChevronRight size={16} color="#777b9b" aria-hidden="true" />
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </section>
-
-                {/* Suggested Stops */}
-                <section className={commonStyles.card}>
-                  <h2 style={{ margin: '0 0 10px', fontSize: '1rem', fontWeight: 800 }}>
-                    Suggested
-                  </h2>
                   <div style={{ display: 'flex', flexDirection: 'column' }}>
-                    {suggestedStops.map((stop) => (
+                    {recentSearches.map((stop) => (
                       <button
                         key={stop.id}
                         type="button"
@@ -561,16 +594,50 @@ export function RideSearchScreen() {
                         }}
                       >
                         <span style={{ display: 'flex', alignItems: 'center', gap: '10px', fontWeight: 600, color: '#11152f' }}>
-                          <MapPin size={16} color="#11152f" aria-hidden="true" />
+                          <Clock size={16} color="#777b9b" aria-hidden="true" />
                           <span>{stop.name}</span>
                         </span>
                         <ChevronRight size={16} color="#777b9b" aria-hidden="true" />
                       </button>
                     ))}
                   </div>
-                </section>
-              </div>
-            )}
+                )}
+              </section>
+
+              {/* Suggested Stops */}
+              <section className={commonStyles.card}>
+                <h2 style={{ margin: '0 0 10px', fontSize: '1rem', fontWeight: 800 }}>
+                  Suggested
+                </h2>
+                <div style={{ display: 'flex', flexDirection: 'column' }}>
+                  {suggestedStops.map((stop) => (
+                    <button
+                      key={stop.id}
+                      type="button"
+                      onClick={() => applyStopSelection(stop)}
+                      style={{
+                        width: '100%',
+                        textAlign: 'left',
+                        padding: '11px 4px',
+                        border: 0,
+                        borderBottom: '1px solid #f0f2fb',
+                        backgroundColor: 'transparent',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <span style={{ display: 'flex', alignItems: 'center', gap: '10px', fontWeight: 600, color: '#11152f' }}>
+                        <MapPin size={16} color="#11152f" aria-hidden="true" />
+                        <span>{stop.name}</span>
+                      </span>
+                      <ChevronRight size={16} color="#777b9b" aria-hidden="true" />
+                    </button>
+                  ))}
+                </div>
+              </section>
+            </div>
 
             <button type="submit" className={commonStyles.primaryCta}>
               <span>Search Rides</span>

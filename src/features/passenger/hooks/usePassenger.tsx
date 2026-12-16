@@ -1,6 +1,6 @@
 'use client';
 
-import {
+import React, {
   createContext,
   useCallback,
   useContext,
@@ -9,102 +9,128 @@ import {
   useState,
 } from 'react';
 import { useAnimationController } from '@/components/animations/AnimationProvider';
+import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
 import {
   CAMPUS_STOPS,
   DEFAULT_RECENT_SEARCH_IDS,
   DEFAULT_SEARCH_QUERY,
-  INITIAL_PASSENGER_BOOKINGS,
-  INITIAL_PASSENGER_NOTIFICATIONS,
-  INITIAL_SAVED_LOCATIONS,
-  MOCK_AVAILABLE_RIDES,
-  MOCK_RIDE_HISTORY_ENTRIES,
-  MOCK_WALLET_BALANCE_INR,
-} from '../data/mockPassengerData';
-import { passengerService } from '../services/passengerService';
+} from '../data/campusCatalog';
+import {
+  mapBookingToHistoryEntry,
+  mapSosIncidentToResolvedSummary,
+  mapSosIncidentToSession,
+  passengerService,
+} from '../services/passengerService';
 import type {
   AvailableRide,
   CampusStop,
   PassengerBooking,
-  PassengerBookingStatus,
   PassengerNotification,
-  PassengerSafetyIssueReport,
   PassengerSosSession,
-  PaymentMethodOption,
+  PaymentTransactionDto,
   PaymentVerificationResult,
+  RealtimeConnectionStatus,
   ResolvedSosSummary,
   ReviewSubmissionInput,
   RideHistoryEntry,
   RideSearchQuery,
   SavedLocationItem,
+  SosIncidentType,
+  SupportTicketDto,
+  SupportTicketFormInput,
 } from '../types';
+import {
+  type LiveJourneyLocation,
+  usePassengerRealtime,
+} from './usePassengerRealtime';
 
-const PASSENGER_STORAGE_KEY = 'ishaara.passenger.flow.v1';
+interface FailedRequestAttempt {
+  requestId: string;
+  rideId: string;
+  reason: string;
+}
 
-interface PersistedPassengerState {
+interface PassengerProviderState {
   searchQuery: RideSearchQuery;
   recentStopIds: string[];
   favoriteRideIds: string[];
+  cachedRidesById: Record<string, AvailableRide>;
   bookings: PassengerBooking[];
+  bookingsLoading: boolean;
+  bookingsError: string | null;
   notifications: PassengerNotification[];
+  notificationsLoading: boolean;
   savedLocations: SavedLocationItem[];
-  safetyReports: PassengerSafetyIssueReport[];
+  supportTickets: SupportTicketDto[];
   sosSession: PassengerSosSession | null;
   resolvedSosSummary: ResolvedSosSummary | null;
   liveLocationSharingActive: boolean;
   customAvatarUrl: string | null;
-  walletBalanceInr: number;
-  failedAttempt: {
-    requestId: string;
-    rideId: string;
-    reason: string;
-  } | null;
+  failedAttempt: FailedRequestAttempt | null;
 }
 
-function createInitialPassengerState(): PersistedPassengerState {
+function createInitialState(): PassengerProviderState {
   return {
-    searchQuery: DEFAULT_SEARCH_QUERY,
+    searchQuery: { ...DEFAULT_SEARCH_QUERY },
     recentStopIds: [...DEFAULT_RECENT_SEARCH_IDS],
     favoriteRideIds: [],
-    bookings: [...INITIAL_PASSENGER_BOOKINGS],
-    notifications: [...INITIAL_PASSENGER_NOTIFICATIONS],
-    savedLocations: [...INITIAL_SAVED_LOCATIONS],
-    safetyReports: [],
+    cachedRidesById: {},
+    bookings: [],
+    bookingsLoading: false,
+    bookingsError: null,
+    notifications: [],
+    notificationsLoading: false,
+    savedLocations: [],
+    supportTickets: [],
     sosSession: null,
     resolvedSosSummary: null,
     liveLocationSharingActive: false,
     customAvatarUrl: null,
-    walletBalanceInr: MOCK_WALLET_BALANCE_INR,
     failedAttempt: null,
   };
 }
 
 interface PassengerContextValue {
-  hydrated: boolean;
   searchQuery: RideSearchQuery;
-  recentSearches: readonly CampusStop[];
-  favoriteRideIds: readonly string[];
-  bookings: readonly PassengerBooking[];
-  notifications: readonly PassengerNotification[];
+  recentSearches: CampusStop[];
+  favoriteRideIds: string[];
+  bookings: PassengerBooking[];
+  bookingsLoading: boolean;
+  bookingsError: string | null;
+  notifications: PassengerNotification[];
+  notificationsLoading: boolean;
   unreadNotificationsCount: number;
-  rideHistoryEntries: readonly RideHistoryEntry[];
-  savedLocations: readonly SavedLocationItem[];
-  safetyReports: readonly PassengerSafetyIssueReport[];
+  rideHistoryEntries: RideHistoryEntry[];
+  savedLocations: SavedLocationItem[];
+  supportTickets: SupportTicketDto[];
   sosSession: PassengerSosSession | null;
   resolvedSosSummary: ResolvedSosSummary | null;
   liveLocationSharingActive: boolean;
   customAvatarUrl: string | null;
-  walletBalanceInr: number;
-  failedAttempt: PersistedPassengerState['failedAttempt'];
+  failedAttempt: FailedRequestAttempt | null;
+  realtimeStatus: RealtimeConnectionStatus;
+  liveLocationsByJourneyId: Record<string, LiveJourneyLocation>;
   updateSearchQuery: (partial: Partial<RideSearchQuery>) => void;
   swapSearchStops: () => void;
   recordRecentStop: (stopId: string) => void;
   clearRecentSearches: () => void;
   toggleFavoriteRide: (rideId: string) => void;
+  cacheSearchRides: (rides: readonly AvailableRide[]) => void;
   getRideById: (rideId: string) => AvailableRide | null;
+  fetchRideById: (
+    rideId: string,
+    signal?: AbortSignal,
+  ) => Promise<AvailableRide | null>;
   getBookingById: (bookingId: string) => PassengerBooking | null;
   getBookingByRequestId: (requestId: string) => PassengerBooking | null;
+  refreshBookings: (signal?: AbortSignal) => Promise<void>;
+  refreshBookingById: (
+    bookingId: string,
+    signal?: AbortSignal,
+  ) => Promise<PassengerBooking | null>;
   requestRide: (
     ride: AvailableRide,
+    idempotencyKey?: string,
   ) => Promise<{
     ok: boolean;
     booking?: PassengerBooking;
@@ -116,115 +142,235 @@ interface PassengerContextValue {
     booking?: PassengerBooking;
     errorMessage?: string;
   }>;
-  advanceBookingStatus: (
+  cancelBooking: (
     bookingId: string,
-    nextStatus: PassengerBookingStatus,
-  ) => void;
-  cancelBooking: (bookingId: string) => void;
-  processBookingPayment: (
+    reason?: string,
+  ) => Promise<{ ok: boolean; errorMessage?: string }>;
+  createPaymentOrder: (
     bookingId: string,
-    method: PaymentMethodOption,
-  ) => Promise<PaymentVerificationResult>;
+    idempotencyKey?: string,
+  ) => Promise<{
+    ok: boolean;
+    order?: PaymentTransactionDto;
+    errorMessage?: string;
+  }>;
+  verifyRazorpayPayment: (input: {
+    bookingId: string;
+    paymentId: string;
+    providerOrderId: string;
+    providerPaymentId: string;
+    signature: string;
+  }) => Promise<PaymentVerificationResult>;
+  pollPaymentAndBooking: (
+    paymentId: string,
+    bookingId: string,
+  ) => Promise<PaymentTransactionDto | null>;
   submitReview: (
     input: ReviewSubmissionInput,
   ) => Promise<{ ok: boolean; error?: string }>;
-  markNotificationRead: (id: string) => void;
-  markAllNotificationsRead: () => void;
-  clearAllNotifications: () => void;
+  markNotificationRead: (id: string) => Promise<void>;
+  markAllNotificationsRead: () => Promise<void>;
+  refreshNotifications: (signal?: AbortSignal) => Promise<void>;
   addSavedLocation: (label: string, stopName: string, area: string) => void;
   removeSavedLocation: (id: string) => void;
   setCustomAvatarUrl: (url: string | null) => void;
   toggleLiveLocationSharing: (next?: boolean) => void;
-  submitSafetyReport: (
-    category: string,
-    description: string,
-    bookingId?: string,
-  ) => Promise<{ ok: boolean; errorMessage?: string }>;
+  refreshSupportTickets: (signal?: AbortSignal) => Promise<void>;
+  createSupportTicket: (
+    input: SupportTicketFormInput,
+  ) => Promise<{ ok: boolean; ticket?: SupportTicketDto; errorMessage?: string }>;
   triggerSos: (params: {
-    emergencyContactsCount: number;
-    locationLabel: string;
-    locationSource: 'BROWSER_GPS' | 'UNAVAILABLE_DEMO';
-  }) => Promise<PassengerSosSession>;
-  endSos: () => ResolvedSosSummary | null;
+    bookingId?: string;
+    journeyId?: string;
+    incidentType?: SosIncidentType;
+    coordinates?: { latitude: number; longitude: number; accuracyMeters?: number };
+    locationLabel?: string;
+    description?: string;
+  }) => Promise<{ ok: boolean; incidentId?: string; errorMessage?: string }>;
+  escalateSos: (
+    incidentId: string,
+    notes?: string,
+  ) => Promise<{ ok: boolean; errorMessage?: string }>;
+  refreshSos: (signal?: AbortSignal) => Promise<void>;
 }
 
 const PassengerContext = createContext<PassengerContextValue | null>(null);
 
 export function PassengerProvider({ children }: { children: React.ReactNode }) {
   const { emitAnimationEvent, showToast } = useAnimationController();
-  const [state, setState] = useState<PersistedPassengerState>(
-    createInitialPassengerState,
+  const { sessionStatus, user } = useAuthSession();
+  const [state, setState] = useState<PassengerProviderState>(() =>
+    createInitialState(),
   );
-  const [hydrated, setHydrated] = useState(false);
 
-  useEffect(() => {
-    try {
-      const raw = window.sessionStorage.getItem(PASSENGER_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<PersistedPassengerState>;
-        if (parsed && typeof parsed === 'object') {
-          const base = createInitialPassengerState();
-          setState({
-            searchQuery: parsed.searchQuery
-              ? { ...base.searchQuery, ...parsed.searchQuery }
-              : base.searchQuery,
-            recentStopIds: Array.isArray(parsed.recentStopIds)
-              ? parsed.recentStopIds
-              : base.recentStopIds,
-            favoriteRideIds: Array.isArray(parsed.favoriteRideIds)
-              ? parsed.favoriteRideIds
-              : [],
-            bookings: Array.isArray(parsed.bookings)
-              ? parsed.bookings
-              : base.bookings,
-            notifications: Array.isArray(parsed.notifications)
-              ? parsed.notifications
-              : base.notifications,
-            savedLocations: Array.isArray(parsed.savedLocations)
-              ? parsed.savedLocations
-              : base.savedLocations,
-            safetyReports: Array.isArray(parsed.safetyReports)
-              ? parsed.safetyReports
-              : [],
-            sosSession: parsed.sosSession ?? null,
-            resolvedSosSummary: parsed.resolvedSosSummary ?? null,
-            liveLocationSharingActive: Boolean(parsed.liveLocationSharingActive),
-            customAvatarUrl:
-              typeof parsed.customAvatarUrl === 'string'
-                ? parsed.customAvatarUrl
-                : null,
-            walletBalanceInr:
-              typeof parsed.walletBalanceInr === 'number'
-                ? parsed.walletBalanceInr
-                : base.walletBalanceInr,
-            failedAttempt: parsed.failedAttempt ?? null,
-          });
-        }
+  const isAuthenticatedUser =
+    sessionStatus === 'authenticated' && Boolean(user?.id);
+  const currentUserId = user?.id ?? null;
+
+  const refreshBookings = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!isAuthenticatedUser) return;
+      setState((prev) => ({
+        ...prev,
+        bookingsLoading: true,
+        bookingsError: null,
+      }));
+      const res = await passengerService.listMyBookings(signal);
+      if (signal?.aborted) return;
+      setState((prev) => ({
+        ...prev,
+        bookingsLoading: false,
+        bookingsError: res.ok ? null : (res.errorMessage ?? 'Unable to load rides.'),
+        ...(res.ok ? { bookings: res.bookings } : {}),
+      }));
+    },
+    [isAuthenticatedUser],
+  );
+
+  const refreshNotifications = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!isAuthenticatedUser) return;
+      setState((prev) => ({ ...prev, notificationsLoading: true }));
+      const items = await passengerService.listNotifications(1, 30, signal);
+      if (signal?.aborted) return;
+      setState((prev) => ({
+        ...prev,
+        notificationsLoading: false,
+        notifications: items,
+      }));
+    },
+    [isAuthenticatedUser],
+  );
+
+  const refreshSupportTickets = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!isAuthenticatedUser) return;
+      const res = await passengerService.listMySupportTickets(1, 20, signal);
+      if (signal?.aborted) return;
+      if (res.ok) {
+        setState((prev) => ({ ...prev, supportTickets: res.items }));
       }
-    } catch {
-      // Ignore storage error
-    } finally {
-      setHydrated(true);
-    }
-  }, []);
+    },
+    [isAuthenticatedUser],
+  );
+
+  const refreshSos = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!isAuthenticatedUser) return;
+      const incidents = await passengerService.listMySos(signal);
+      if (signal?.aborted) return;
+      const activeIncident = incidents.find(
+        (i) =>
+          i.status === 'OPEN' ||
+          i.status === 'ACKNOWLEDGED' ||
+          i.status === 'ESCALATED',
+      );
+      const latestTerminal = !activeIncident ? incidents[0] : undefined;
+
+      setState((prev) => ({
+        ...prev,
+        sosSession: activeIncident ? mapSosIncidentToSession(activeIncident) : null,
+        resolvedSosSummary: latestTerminal
+          ? mapSosIncidentToResolvedSummary(latestTerminal)
+          : null,
+      }));
+    },
+    [isAuthenticatedUser],
+  );
 
   useEffect(() => {
-    if (!hydrated) return;
-    try {
-      window.sessionStorage.setItem(
-        PASSENGER_STORAGE_KEY,
-        JSON.stringify(state),
-      );
-    } catch {
-      // Ignore storage quota restrictions
+    if (!isAuthenticatedUser) {
+      setState(createInitialState());
+      return;
     }
-  }, [hydrated, state]);
 
-  const recentSearches = useMemo(() => {
-    return state.recentStopIds
-      .map((id) => CAMPUS_STOPS.find((stop) => stop.id === id))
-      .filter((stop): stop is CampusStop => Boolean(stop));
-  }, [state.recentStopIds]);
+    const controller = new AbortController();
+    void Promise.all([
+      refreshBookings(controller.signal),
+      refreshNotifications(controller.signal),
+      refreshSos(controller.signal),
+      refreshSupportTickets(controller.signal),
+    ]);
+
+    return () => controller.abort();
+  }, [
+    isAuthenticatedUser,
+    currentUserId,
+    refreshBookings,
+    refreshNotifications,
+    refreshSos,
+    refreshSupportTickets,
+  ]);
+
+  const activeJourneyIds = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          state.bookings
+            .filter(
+              (b) =>
+                b.backendStatus === 'ACCEPTED' ||
+                b.backendStatus === 'CONFIRMED',
+            )
+            .map((b) => b.journeyId),
+        ),
+      ),
+    [state.bookings],
+  );
+
+  const activeBookingIds = useMemo(
+    () =>
+      state.bookings
+        .filter(
+          (b) =>
+            b.backendStatus === 'PENDING' ||
+            b.backendStatus === 'ACCEPTED' ||
+            b.backendStatus === 'CONFIRMED',
+        )
+        .map((b) => b.id),
+    [state.bookings],
+  );
+
+  const activeSosIds = useMemo(
+    () => (state.sosSession?.incidentId ? [state.sosSession.incidentId] : []),
+    [state.sosSession?.incidentId],
+  );
+
+  const { connectionStatus: realtimeStatus, liveLocationsByJourneyId } =
+    usePassengerRealtime({
+      enabled: isAuthenticatedUser,
+      userId: currentUserId,
+      journeyIds: activeJourneyIds,
+      bookingIds: activeBookingIds,
+      sosIncidentIds: activeSosIds,
+      onBookingEvent: () => {
+        void refreshBookings();
+        void refreshNotifications();
+      },
+      onPaymentSucceeded: () => {
+        void refreshBookings();
+        void refreshNotifications();
+      },
+      onJourneyLifecycleEvent: () => {
+        void refreshBookings();
+      },
+      onSosEvent: () => {
+        void refreshSos();
+      },
+      onReconnect: () => {
+        void refreshBookings();
+        void refreshNotifications();
+        void refreshSos();
+      },
+    });
+
+  const recentSearches = useMemo(
+    () =>
+      state.recentStopIds
+        .map((id) => CAMPUS_STOPS.find((stop) => stop.id === id))
+        .filter((stop): stop is CampusStop => Boolean(stop)),
+    [state.recentStopIds],
+  );
 
   const updateSearchQuery = useCallback((partial: Partial<RideSearchQuery>) => {
     setState((prev) => ({
@@ -241,21 +387,23 @@ export function PassengerProvider({ children }: { children: React.ReactNode }) {
         pickupId: prev.searchQuery.destinationId,
         pickupName: prev.searchQuery.destinationName,
         pickupArea: prev.searchQuery.destinationArea,
+        pickupCoordinates: prev.searchQuery.destinationCoordinates,
         destinationId: prev.searchQuery.pickupId,
         destinationName: prev.searchQuery.pickupName,
         destinationArea: prev.searchQuery.pickupArea,
+        destinationCoordinates: prev.searchQuery.pickupCoordinates,
       },
     }));
   }, []);
 
   const recordRecentStop = useCallback((stopId: string) => {
-    setState((prev) => {
-      const nextIds = [
+    setState((prev) => ({
+      ...prev,
+      recentStopIds: [
         stopId,
         ...prev.recentStopIds.filter((id) => id !== stopId),
-      ].slice(0, 6);
-      return { ...prev, recentStopIds: nextIds };
-    });
+      ].slice(0, 6),
+    }));
   }, []);
 
   const clearRecentSearches = useCallback(() => {
@@ -274,9 +422,43 @@ export function PassengerProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  const cacheSearchRides = useCallback((rides: readonly AvailableRide[]) => {
+    setState((prev) => {
+      const next = { ...prev.cachedRidesById };
+      for (const r of rides) {
+        next[r.id] = r;
+      }
+      return { ...prev, cachedRidesById: next };
+    });
+  }, []);
+
   const getRideById = useCallback(
     (rideId: string): AvailableRide | null =>
-      MOCK_AVAILABLE_RIDES.find((r) => r.id === rideId) ?? null,
+      state.cachedRidesById[rideId] ?? null,
+    [state.cachedRidesById],
+  );
+
+  const fetchRideById = useCallback(
+    async (
+      rideId: string,
+      signal?: AbortSignal,
+    ): Promise<AvailableRide | null> => {
+      const res = await passengerService.getJourneyRoute(rideId, signal);
+      if (!res.ok || !res.ride) {
+        return null;
+      }
+      const fetched = res.ride;
+      setState((prev) => ({
+        ...prev,
+        cachedRidesById: {
+          ...prev.cachedRidesById,
+          [fetched.id]: prev.cachedRidesById[fetched.id]
+            ? { ...fetched, driverName: prev.cachedRidesById[fetched.id]!.driverName, agencyDisplayName: prev.cachedRidesById[fetched.id]!.agencyDisplayName }
+            : fetched,
+        },
+      }));
+      return fetched;
+    },
     [],
   );
 
@@ -288,16 +470,39 @@ export function PassengerProvider({ children }: { children: React.ReactNode }) {
 
   const getBookingByRequestId = useCallback(
     (requestId: string): PassengerBooking | null =>
-      state.bookings.find((b) => b.requestId === requestId) ?? null,
+      state.bookings.find((b) => b.requestId === requestId || b.id === requestId) ??
+      null,
     [state.bookings],
   );
 
+  const refreshBookingById = useCallback(
+    async (
+      bookingId: string,
+      signal?: AbortSignal,
+    ): Promise<PassengerBooking | null> => {
+      const res = await passengerService.getBookingById(bookingId, signal);
+      if (!res.ok || !res.booking) return null;
+      const loaded = res.booking;
+      setState((prev) => {
+        const exists = prev.bookings.some((b) => b.id === loaded.id);
+        return {
+          ...prev,
+          bookings: exists
+            ? prev.bookings.map((b) => (b.id === loaded.id ? loaded : b))
+            : [loaded, ...prev.bookings],
+        };
+      });
+      return loaded;
+    },
+    [],
+  );
+
   const requestRide = useCallback(
-    async (ride: AvailableRide) => {
-      const res = await passengerService.createRideRequest({
+    async (ride: AvailableRide, idempotencyKey?: string) => {
+      const res = await passengerService.createBooking({
         ride,
         searchQuery: state.searchQuery,
-        existingBookings: state.bookings,
+        idempotencyKey,
       });
 
       if (!res.ok || !res.booking) {
@@ -309,23 +514,21 @@ export function PassengerProvider({ children }: { children: React.ReactNode }) {
             rideId: ride.id,
             reason:
               res.errorMessage ??
-              'We could not send your ride request. Please try again.',
+              'Unable to submit ride booking request. Please try again.',
           },
         }));
 
-        const isRejected = res.errorCode === 'DRIVER_REJECTED';
         emitAnimationEvent({
           eventId: `req-fail-${ride.id}-${Date.now()}`,
-          type: isRejected ? 'RIDE_REJECTED' : 'RIDE_REQUEST_FAILED',
-          title: isRejected ? 'Ride Request Declined' : 'Request Failed',
+          type: 'RIDE_REQUEST_FAILED',
+          title: 'Request Failed',
           subtitle:
-            res.errorMessage ??
-            'The driver could not accept or receive your ride request.',
+            res.errorMessage ?? 'We could not create your booking request.',
           details: [
             { label: 'Service', value: ride.serviceName },
             { label: 'Route', value: ride.routeSummaryLabel },
           ],
-          primaryActionLabel: isRejected ? 'Find Another Ride' : 'Review Failure Details',
+          primaryActionLabel: 'Review Failure Details',
           autoDismissMs: 2800,
         });
 
@@ -340,29 +543,32 @@ export function PassengerProvider({ children }: { children: React.ReactNode }) {
       setState((prev) => ({
         ...prev,
         failedAttempt: null,
-        bookings: [createdBooking, ...prev.bookings],
+        bookings: [
+          createdBooking,
+          ...prev.bookings.filter((b) => b.id !== createdBooking.id),
+        ],
       }));
 
       emitAnimationEvent({
-        eventId: `req-sent-${createdBooking.requestId}`,
+        eventId: `req-sent-${createdBooking.id}`,
         type: 'RIDE_REQUEST_SENT',
         title: 'Ride Request Sent',
         subtitle:
-          'Waiting for driver acceptance. We will notify you as soon as they respond.',
+          'Seats temporarily held. Awaiting driver acceptance before checkout.',
         details: [
-          { label: 'Shuttle', value: createdBooking.serviceName },
+          { label: 'Ride', value: createdBooking.serviceName },
           {
             label: 'Route',
             value: `${createdBooking.pickupName} → ${createdBooking.destinationName}`,
           },
         ],
-        primaryActionLabel: 'View Request Timeline',
+        primaryActionLabel: 'View Request Status',
         autoDismissMs: 2400,
       });
 
       return { ok: true, booking: createdBooking };
     },
-    [emitAnimationEvent, state.bookings, state.searchQuery],
+    [emitAnimationEvent, state.searchQuery],
   );
 
   const retryFailedRideRequest = useCallback(async () => {
@@ -370,247 +576,109 @@ export function PassengerProvider({ children }: { children: React.ReactNode }) {
     if (!failed) {
       return { ok: false, errorMessage: 'No failed request found to retry.' };
     }
-    const ride = getRideById(failed.rideId);
+    const ride = getRideById(failed.rideId) ?? (await fetchRideById(failed.rideId));
     if (!ride) {
-      return { ok: false, errorMessage: 'Selected shuttle is unavailable.' };
+      return { ok: false, errorMessage: 'Selected journey is no longer available.' };
     }
-    const res = await requestRide(ride);
-    return {
-      ok: res.ok,
-      booking: res.booking,
-      errorMessage: res.errorMessage,
-    };
-  }, [getRideById, requestRide, state.failedAttempt]);
-
-  const advanceBookingStatus = useCallback(
-    (bookingId: string, nextStatus: PassengerBookingStatus) => {
-      const target = state.bookings.find((b) => b.id === bookingId);
-      setState((prev) => ({
-        ...prev,
-        bookings: prev.bookings.map((b) =>
-          b.id === bookingId ? { ...b, status: nextStatus } : b,
-        ),
-      }));
-
-      if (!target) return;
-
-      if (nextStatus === 'DRIVER_ACCEPTED') {
-        emitAnimationEvent({
-          eventId: `ride-accepted-${bookingId}`,
-          type: 'RIDE_ACCEPTED',
-          title: 'Ride Accepted!',
-          subtitle: 'Your driver has accepted your ride request.',
-          serviceName: target.serviceName,
-          driverName: target.driverName,
-          driverRating: target.driverRating,
-          details: [
-            {
-              label: 'Route',
-              value: `${target.pickupName} → ${target.destinationName}`,
-            },
-            { label: 'Departure', value: target.departureTimeRangeLabel },
-          ],
-          primaryActionLabel: 'View Ride Status',
-          autoDismissMs: 3200,
-        });
-      } else if (nextStatus === 'DRIVER_ARRIVING') {
-        showToast({
-          tone: 'info',
-          title: 'Driver Arriving',
-          message: `${target.driverName} (${target.serviceName}) is approaching ${target.pickupName}.`,
-        });
-      } else if (nextStatus === 'IN_PROGRESS') {
-        emitAnimationEvent({
-          eventId: `trip-started-${bookingId}`,
-          type: 'TRIP_STARTED',
-          title: 'Your Trip Has Started!',
-          subtitle: `En route from ${target.pickupName} to ${target.destinationName}.`,
-          details: [
-            { label: 'Shuttle', value: target.serviceName },
-            { label: 'Est. Duration', value: `${target.durationMin} min` },
-          ],
-          primaryActionLabel: 'Open Live Tracking',
-          autoDismissMs: 2600,
-        });
-      } else if (nextStatus === 'COMPLETED') {
-        emitAnimationEvent({
-          eventId: `trip-completed-${bookingId}`,
-          type: 'TRIP_COMPLETED',
-          title: 'Trip Completed!',
-          subtitle: `You arrived safely at ${target.destinationName}.`,
-          details: [
-            { label: 'Duration', value: `${target.durationMin} min` },
-            { label: 'Distance', value: `${target.distanceKm} km` },
-            { label: 'Total Fare', value: `₹${target.fareBreakdown.totalInr.toFixed(2)}` },
-          ],
-          primaryActionLabel: 'Continue to Rate Your Ride',
-          autoDismissMs: 3200,
-        });
-      }
-    },
-    [emitAnimationEvent, showToast, state.bookings],
-  );
+    return requestRide(ride);
+  }, [fetchRideById, getRideById, requestRide, state.failedAttempt]);
 
   const cancelBooking = useCallback(
-    (bookingId: string) => {
-      const target = state.bookings.find((b) => b.id === bookingId);
+    async (
+      bookingId: string,
+      reason = 'Cancelled by passenger',
+    ): Promise<{ ok: boolean; errorMessage?: string }> => {
+      const res = await passengerService.cancelBooking(bookingId, reason);
+      if (!res.ok || !res.booking) {
+        showToast({
+          tone: 'error',
+          title: 'Cancellation failed',
+          message: res.errorMessage ?? 'Unable to cancel this booking.',
+        });
+        return { ok: false, errorMessage: res.errorMessage };
+      }
+
+      const updated = res.booking;
       setState((prev) => ({
         ...prev,
-        bookings: prev.bookings.map((b) =>
-          b.id === bookingId &&
-          (b.status === 'REQUEST_SENT' ||
-            b.status === 'DRIVER_ACCEPTED' ||
-            b.status === 'DRIVER_ARRIVING')
-            ? { ...b, status: 'CANCELLED' }
-            : b,
-        ),
-        notifications: target
-          ? [
-              {
-                id: `p-notif-cancel-${Date.now()}`,
-                category: 'RIDE_UPDATES',
-                group: 'TODAY',
-                iconKey: 'failed',
-                tone: 'red',
-                title: 'Ride Cancelled',
-                description: `Cancelled request for ${target.serviceName} (${target.pickupName} → ${target.destinationName}).`,
-                timeLabel: 'Just now',
-                read: false,
-                destinationHref: '/passenger/history',
-              },
-              ...prev.notifications,
-            ]
-          : prev.notifications,
+        bookings: prev.bookings.map((b) => (b.id === updated.id ? updated : b)),
       }));
 
       showToast({
-        tone: 'warning',
-        title: 'Ride Cancelled',
-        message: target
-          ? `${target.serviceName} request was cancelled cleanly.`
-          : 'Ride request cancelled.',
+        tone: 'info',
+        title: 'Booking Cancelled',
+        message: updated.cancellationRefundSummary?.eligibleForRefund
+          ? `Refund eligibility (${updated.cancellationRefundSummary.refundPercentage}%) recorded.`
+          : 'Your booking has been cancelled.',
       });
+
+      return { ok: true };
     },
-    [showToast, state.bookings],
+    [showToast],
   );
 
-  const processBookingPayment = useCallback(
-    async (
-      bookingId: string,
-      method: PaymentMethodOption,
-    ): Promise<PaymentVerificationResult> => {
-      const target = state.bookings.find((b) => b.id === bookingId);
-      if (!target) {
-        return {
-          ok: false,
-          status: 'FAILED',
-          errorMessage: 'Booking was not found.',
-          isMock: passengerService.isMockAdapter,
-        };
-      }
+  const createPaymentOrder = useCallback(
+    (bookingId: string, idempotencyKey?: string) =>
+      passengerService.createPaymentOrder(bookingId, idempotencyKey),
+    [],
+  );
 
-      const idempotencyKey = `${bookingId}-${method}-${Date.now()}`;
-      const result = await passengerService.verifyPayment({
-        booking: target,
-        method,
-        idempotencyKey,
-        walletBalanceInr: state.walletBalanceInr,
+  const verifyRazorpayPayment = useCallback(
+    async (input: {
+      bookingId: string;
+      paymentId: string;
+      providerOrderId: string;
+      providerPaymentId: string;
+      signature: string;
+    }): Promise<PaymentVerificationResult> => {
+      const res = await passengerService.verifyRazorpayPayment({
+        paymentId: input.paymentId,
+        providerOrderId: input.providerOrderId,
+        providerPaymentId: input.providerPaymentId,
+        signature: input.signature,
       });
 
-      setState((prev) => ({
-        ...prev,
-        walletBalanceInr:
-          result.ok && method === 'WALLET'
-            ? Math.max(
-                0,
-                prev.walletBalanceInr - target.fareBreakdown.totalInr,
-              )
-            : prev.walletBalanceInr,
-        bookings: prev.bookings.map((b) => {
-          if (b.id !== bookingId) return b;
-          if (!result.ok) {
-            return { ...b, paymentStatus: result.status };
-          }
-          return {
-            ...b,
-            paymentStatus: 'PAID',
-            paymentMethod: method,
-            paymentMethodLabel: result.paymentMethodLabel,
-            transactionId: result.transactionId,
-            bookingReference: result.bookingReference,
-            status:
-              b.status === 'REQUEST_SENT' ? 'DRIVER_ACCEPTED' : b.status,
-          };
-        }),
-      }));
+      await refreshBookingById(input.bookingId);
 
-      if (result.ok && result.status === 'PAID') {
+      if (res.ok && res.status === 'PAID') {
         emitAnimationEvent({
-          eventId: `pay-success-${bookingId}-${result.transactionId}`,
+          eventId: `pay-ok-${input.bookingId}`,
           type: 'PAYMENT_SUCCESS',
-          title: 'Payment Successful!',
-          subtitle: 'Your campus shuttle booking payment is verified.',
-          amountInr: target.fareBreakdown.totalInr,
+          title: 'Payment Verified!',
+          subtitle: 'Booking confirmed via ISHAARA ledger verification.',
           details: [
-            { label: 'Payment Method', value: result.paymentMethodLabel ?? method },
-            { label: 'Transaction ID', value: result.transactionId ?? 'VERIFIED' },
-            { label: 'Ride', value: `${target.serviceName} (${target.pickupName} → ${target.destinationName})` },
-            { label: 'Date', value: target.dateLabel },
+            { label: 'Amount', value: `₹${res.amountInr.toFixed(0)}` },
+            {
+              label: 'Transaction',
+              value: res.transactionId ?? input.providerPaymentId,
+            },
           ],
-          primaryActionLabel: 'View Ride Pass',
-          autoDismissMs: 2800,
-        });
-      } else if (result.status === 'FAILED') {
-        emitAnimationEvent({
-          eventId: `pay-fail-${bookingId}-${Date.now()}`,
-          type: 'PAYMENT_FAILED',
-          title: 'Payment Failed',
-          subtitle:
-            result.errorMessage ?? 'Payment authorization could not be completed.',
-          details: [
-            { label: 'Amount Due', value: `₹${target.fareBreakdown.totalInr.toFixed(2)}` },
-            { label: 'Selected Method', value: method },
-          ],
-          primaryActionLabel: 'Try Again or Change Method',
-          autoDismissMs: 3200,
-        });
-      } else if (result.status === 'PENDING') {
-        showToast({
-          tone: 'warning',
-          title: 'Payment Pending',
-          message: 'Awaiting payment gateway confirmation.',
+          primaryActionLabel: 'View Receipt',
+          autoDismissMs: 2600,
         });
       }
 
-      return result;
+      return res;
     },
-    [emitAnimationEvent, showToast, state.bookings, state.walletBalanceInr],
+    [emitAnimationEvent, refreshBookingById],
+  );
+
+  const pollPaymentAndBooking = useCallback(
+    async (paymentId: string, bookingId: string) => {
+      const payment = await passengerService.getPaymentById(paymentId);
+      await refreshBookingById(bookingId);
+      return payment;
+    },
+    [refreshBookingById],
   );
 
   const submitReview = useCallback(
     async (
       input: ReviewSubmissionInput,
     ): Promise<{ ok: boolean; error?: string }> => {
-      const target = state.bookings.find((b) => b.id === input.bookingId);
-      if (!target) {
-        return { ok: false, error: 'Ride booking was not found.' };
-      }
-      if (target.status !== 'COMPLETED') {
-        return {
-          ok: false,
-          error: 'Only completed rides can be reviewed.',
-        };
-      }
-      if (target.reviewSubmitted) {
-        return {
-          ok: false,
-          error: 'You have already submitted a review for this ride.',
-        };
-      }
-
-      const validationErr = passengerService.validateReviewInput(input);
-      if (validationErr) {
-        return { ok: false, error: validationErr };
+      const res = await passengerService.submitRating(input);
+      if (!res.ok) {
+        return { ok: false, error: res.errorMessage ?? 'Unable to submit review.' };
       }
 
       setState((prev) => ({
@@ -630,7 +698,7 @@ export function PassengerProvider({ children }: { children: React.ReactNode }) {
 
       return { ok: true };
     },
-    [state.bookings],
+    [],
   );
 
   const unreadNotificationsCount = useMemo(
@@ -638,75 +706,49 @@ export function PassengerProvider({ children }: { children: React.ReactNode }) {
     [state.notifications],
   );
 
-  const rideHistoryEntries = useMemo<RideHistoryEntry[]>(() => {
-    // Sync live bookings into Ride History alongside historical fixtures
-    const dynamicFromBookings: RideHistoryEntry[] = state.bookings.map((b) => {
-      const status: RideHistoryEntry['status'] =
-        b.status === 'COMPLETED'
-          ? 'COMPLETED'
-          : b.status === 'CANCELLED'
-            ? 'CANCELLED'
-            : 'PENDING';
-      const [dep = '09:50 AM', arr = '10:20 AM'] =
-        b.departureTimeRangeLabel.split('–').map((s) => s.trim());
-      return {
-        id: `hist-${b.id}`,
-        rideId: b.rideId,
-        bookingId: b.id,
-        dayNumber: '12',
-        monthLabel: 'Oct',
-        period: 'THIS_WEEK',
-        periodHeading: 'This Week',
-        sourceName: b.pickupName,
-        destinationName: b.destinationName,
-        departureTimeLabel: dep,
-        arrivalTimeLabel: arr,
-        durationMin: b.durationMin,
-        vehicleImage: b.vehicleImage,
-        vehicleRegistration: 'UP32 AB 1234',
-        fareInr: b.fareBreakdown.totalInr,
-        status,
-        destinationHref:
-          b.paymentStatus === 'PAID'
-            ? `/passenger/bookings/${b.id}/success`
-            : `/passenger/requests/${b.requestId}`,
-      };
-    });
+  const rideHistoryEntries = useMemo<RideHistoryEntry[]>(
+    () => state.bookings.map(mapBookingToHistoryEntry),
+    [state.bookings],
+  );
 
-    return [...dynamicFromBookings, ...MOCK_RIDE_HISTORY_ENTRIES];
-  }, [state.bookings]);
-
-  const markNotificationRead = useCallback((id: string) => {
+  const markNotificationRead = useCallback(async (id: string) => {
     setState((prev) => ({
       ...prev,
       notifications: prev.notifications.map((n) =>
         n.id === id ? { ...n, read: true } : n,
       ),
     }));
+    try {
+      await passengerService.markNotificationRead(id);
+    } catch {
+      // Keep UI optimistic read safe or reload on next fetch
+    }
   }, []);
 
-  const markAllNotificationsRead = useCallback(() => {
+  const markAllNotificationsRead = useCallback(async () => {
+    const unreadIds = state.notifications.filter((n) => !n.read).map((n) => n.id);
     setState((prev) => ({
       ...prev,
       notifications: prev.notifications.map((n) => ({ ...n, read: true })),
     }));
-  }, []);
-
-  const clearAllNotifications = useCallback(() => {
-    setState((prev) => ({ ...prev, notifications: [] }));
-  }, []);
+    await Promise.allSettled(
+      unreadIds.map((id) => passengerService.markNotificationRead(id)),
+    );
+  }, [state.notifications]);
 
   const addSavedLocation = useCallback(
     (label: string, stopName: string, area: string) => {
-      if (!label.trim() || !stopName.trim()) return;
+      const cleanLabel = label.trim();
+      const cleanStop = stopName.trim();
+      if (!cleanLabel || !cleanStop) return;
       setState((prev) => ({
         ...prev,
         savedLocations: [
           ...prev.savedLocations,
           {
             id: `loc-${Date.now()}`,
-            label: label.trim(),
-            stopName: stopName.trim(),
+            label: cleanLabel,
+            stopName: cleanStop,
             area: area.trim() || 'Jhansi',
             tag: 'FREQUENT',
           },
@@ -723,17 +765,9 @@ export function PassengerProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
-  const setCustomAvatarUrl = useCallback(
-    (url: string | null) => {
-      setState((prev) => ({ ...prev, customAvatarUrl: url }));
-      showToast({
-        tone: 'success',
-        title: 'Profile Updated',
-        message: 'Student profile photo updated for this session.',
-      });
-    },
-    [showToast],
-  );
+  const setCustomAvatarUrl = useCallback((url: string | null) => {
+    setState((prev) => ({ ...prev, customAvatarUrl: url }));
+  }, []);
 
   const toggleLiveLocationSharing = useCallback((next?: boolean) => {
     setState((prev) => ({
@@ -743,229 +777,180 @@ export function PassengerProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
-  const submitSafetyReport = useCallback(
-    async (category: string, description: string, bookingId?: string) => {
-      const res = await passengerService.submitSafetyIssueReport({
-        category,
-        description,
-        bookingId,
-      });
-      if (!res.ok || !res.report) {
-        return { ok: false, errorMessage: res.errorMessage };
+  const createSupportTicket = useCallback(
+    async (input: SupportTicketFormInput) => {
+      const res = await passengerService.createSupportTicket(input);
+      if (res.ok && res.ticket) {
+        const created = res.ticket;
+        setState((prev) => ({
+          ...prev,
+          supportTickets: [
+            created,
+            ...prev.supportTickets.filter((t) => t.id !== created.id),
+          ],
+        }));
       }
-      const created = res.report;
-      setState((prev) => ({
-        ...prev,
-        safetyReports: [created, ...prev.safetyReports],
-      }));
-      return { ok: true };
+      return res;
     },
     [],
   );
 
   const triggerSos = useCallback(
     async (params: {
-      emergencyContactsCount: number;
-      locationLabel: string;
-      locationSource: 'BROWSER_GPS' | 'UNAVAILABLE_DEMO';
+      bookingId?: string;
+      journeyId?: string;
+      incidentType?: SosIncidentType;
+      coordinates?: { latitude: number; longitude: number; accuracyMeters?: number };
+      locationLabel?: string;
+      description?: string;
     }) => {
-      const activeBooking =
-        state.bookings.find(
-          (b) =>
-            b.status === 'IN_PROGRESS' ||
-            b.status === 'DRIVER_ARRIVING' ||
-            b.status === 'DRIVER_ACCEPTED',
-        ) ?? null;
+      const res = await passengerService.triggerSos(params);
+      if (!res.ok || !res.incident) {
+        showToast({
+          tone: 'error',
+          title: 'SOS Request Failed',
+          message:
+            res.errorMessage ??
+            'Could not create SOS incident record. Call local emergency services directly if in immediate danger.',
+        });
+        return { ok: false, errorMessage: res.errorMessage };
+      }
 
-      const res = await passengerService.triggerSosEmergency({
-        activeBooking,
-        emergencyContactsCount: params.emergencyContactsCount,
-        locationLabel: params.locationLabel,
-        locationSource: params.locationSource,
-      });
-
+      const session = mapSosIncidentToSession(
+        res.incident,
+        params.locationLabel,
+      );
       setState((prev) => ({
         ...prev,
-        sosSession: res.session,
         resolvedSosSummary: null,
-        liveLocationSharingActive: true,
-        notifications: [
-          {
-            id: `p-notif-sos-${Date.now()}`,
-            category: 'RIDE_UPDATES',
-            group: 'TODAY',
-            iconKey: 'alert',
-            tone: 'red',
-            title: 'SOS safety workflow activated',
-            description: `Location sharing prepared near ${params.locationLabel} (Demo workflow).`,
-            timeLabel: 'Just now',
-            read: false,
-            destinationHref: '/passenger/sos',
-          },
-          ...prev.notifications,
-        ],
+        sosSession: session,
       }));
 
       emitAnimationEvent({
-        eventId: `sos-active-${res.session.sosId}`,
+        eventId: `sos-active-${res.incident.id}`,
         type: 'SOS_ACTIVATED',
-        title: 'SOS Activated!',
+        title: 'SOS Incident Recorded',
         subtitle:
-          'Emergency location workflow initialized. Prototype mode: dial 112 directly in a real emergency.',
-        timelineSteps: res.session.events.map((e) => ({
-          title: e.title,
-          timestampLabel: e.timestampLabel,
-          done: e.completed,
-        })),
-        primaryActionLabel: 'Open SOS Active Map',
+          'Safety alert logged with ISHAARA Trust & Safety. External emergency services are NOT auto-dispatched unless configured.',
+        details: [
+          { label: 'Incident ID', value: res.incident.id },
+          { label: 'Status', value: res.incident.status },
+        ],
+        primaryActionLabel: 'Open SOS Safety View',
         autoDismissMs: 2600,
       });
 
-      return res.session;
+      return { ok: true, incidentId: res.incident.id };
     },
-    [emitAnimationEvent, state.bookings],
+    [emitAnimationEvent, showToast],
   );
 
-  const endSos = useCallback((): ResolvedSosSummary | null => {
-    const active = state.sosSession;
-    if (!active) {
+  const escalateSos = useCallback(
+    async (incidentId: string, notes?: string) => {
+      const res = await passengerService.escalateSos(incidentId, notes);
+      if (!res.ok || !res.incident) {
+        return { ok: false, errorMessage: res.errorMessage };
+      }
       setState((prev) => ({
         ...prev,
-        sosSession: null,
-        liveLocationSharingActive: false,
+        sosSession: mapSosIncidentToSession(res.incident!),
       }));
-      return null;
-    }
-
-    const elapsedMins = Math.max(
-      1,
-      Math.round((Date.now() - active.startedAtMs) / 60000),
-    );
-    const triggeredAtLabel = new Date(active.startedAtMs).toLocaleString([], {
-      day: '2-digit',
-      month: 'short',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-
-    const summary: ResolvedSosSummary = {
-      sosId: active.sosId,
-      triggeredAtLabel,
-      durationLabel: `${elapsedMins} min`,
-      locationLabel: active.locationLabel,
-      contactsNotifiedCount: active.contactsNotifiedCount,
-      driverName: active.driverName ?? 'Amit Yadav',
-      supportTeamLabel: 'Ishaara Support',
-    };
-
-    setState((prev) => ({
-      ...prev,
-      sosSession: null,
-      resolvedSosSummary: summary,
-      liveLocationSharingActive: false,
-    }));
-
-    emitAnimationEvent({
-      eventId: `sos-resolved-${active.sosId}`,
-      type: 'SOS_RESOLVED',
-      title: 'SOS Resolved',
-      subtitle: "We're glad you're safe. Your live location is no longer being shared.",
-      details: [
-        { label: 'Duration', value: summary.durationLabel },
-        { label: 'Location', value: summary.locationLabel },
-        { label: 'Contacts Informed', value: `${summary.contactsNotifiedCount} contacts` },
-      ],
-      primaryActionLabel: 'View SOS Resolution Summary',
-      autoDismissMs: 2400,
-    });
-
-    return summary;
-  }, [emitAnimationEvent, state.sosSession]);
+      return { ok: true };
+    },
+    [],
+  );
 
   const value = useMemo<PassengerContextValue>(
     () => ({
-      hydrated,
       searchQuery: state.searchQuery,
       recentSearches,
       favoriteRideIds: state.favoriteRideIds,
       bookings: state.bookings,
+      bookingsLoading: state.bookingsLoading,
+      bookingsError: state.bookingsError,
       notifications: state.notifications,
+      notificationsLoading: state.notificationsLoading,
       unreadNotificationsCount,
       rideHistoryEntries,
       savedLocations: state.savedLocations,
-      safetyReports: state.safetyReports,
+      supportTickets: state.supportTickets,
       sosSession: state.sosSession,
       resolvedSosSummary: state.resolvedSosSummary,
       liveLocationSharingActive: state.liveLocationSharingActive,
       customAvatarUrl: state.customAvatarUrl,
-      walletBalanceInr: state.walletBalanceInr,
       failedAttempt: state.failedAttempt,
+      realtimeStatus,
+      liveLocationsByJourneyId,
       updateSearchQuery,
       swapSearchStops,
       recordRecentStop,
       clearRecentSearches,
       toggleFavoriteRide,
+      cacheSearchRides,
       getRideById,
+      fetchRideById,
       getBookingById,
       getBookingByRequestId,
+      refreshBookings,
+      refreshBookingById,
       requestRide,
       retryFailedRideRequest,
-      advanceBookingStatus,
       cancelBooking,
-      processBookingPayment,
+      createPaymentOrder,
+      verifyRazorpayPayment,
+      pollPaymentAndBooking,
       submitReview,
       markNotificationRead,
       markAllNotificationsRead,
-      clearAllNotifications,
+      refreshNotifications,
       addSavedLocation,
       removeSavedLocation,
       setCustomAvatarUrl,
       toggleLiveLocationSharing,
-      submitSafetyReport,
+      refreshSupportTickets,
+      createSupportTicket,
       triggerSos,
-      endSos,
+      escalateSos,
+      refreshSos,
     }),
     [
-      hydrated,
-      state.searchQuery,
-      state.favoriteRideIds,
-      state.bookings,
-      state.notifications,
-      state.savedLocations,
-      state.safetyReports,
-      state.sosSession,
-      state.resolvedSosSummary,
-      state.liveLocationSharingActive,
-      state.customAvatarUrl,
-      state.walletBalanceInr,
-      state.failedAttempt,
+      state,
       recentSearches,
       unreadNotificationsCount,
       rideHistoryEntries,
+      realtimeStatus,
+      liveLocationsByJourneyId,
       updateSearchQuery,
       swapSearchStops,
       recordRecentStop,
       clearRecentSearches,
       toggleFavoriteRide,
+      cacheSearchRides,
       getRideById,
+      fetchRideById,
       getBookingById,
       getBookingByRequestId,
+      refreshBookings,
+      refreshBookingById,
       requestRide,
       retryFailedRideRequest,
-      advanceBookingStatus,
       cancelBooking,
-      processBookingPayment,
+      createPaymentOrder,
+      verifyRazorpayPayment,
+      pollPaymentAndBooking,
       submitReview,
       markNotificationRead,
       markAllNotificationsRead,
-      clearAllNotifications,
+      refreshNotifications,
       addSavedLocation,
       removeSavedLocation,
       setCustomAvatarUrl,
       toggleLiveLocationSharing,
-      submitSafetyReport,
+      refreshSupportTickets,
+      createSupportTicket,
       triggerSos,
-      endSos,
+      escalateSos,
+      refreshSos,
     ],
   );
 
@@ -983,4 +968,3 @@ export function usePassenger() {
   }
   return ctx;
 }
-

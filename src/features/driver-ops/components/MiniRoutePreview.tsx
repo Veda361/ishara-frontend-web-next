@@ -1,74 +1,108 @@
 'use client';
 
+import { MapPin } from 'lucide-react';
+import type { Coordinates } from '@ishaara/shared-types';
+import {
+  GoogleMapView,
+  type MapMarkerInput,
+} from '@/components/maps/GoogleMapView';
+
 interface MiniRoutePreviewProps {
   distanceKm: number;
   pickupLabel: string;
   dropLabel: string;
+  originCoordinates?: Coordinates | null;
+  destinationCoordinates?: Coordinates | null;
+  routePath?: readonly [number, number][];
 }
 
 export function MiniRoutePreview({
   distanceKm,
   pickupLabel,
   dropLabel,
+  originCoordinates,
+  destinationCoordinates,
+  routePath,
 }: MiniRoutePreviewProps) {
-  return (
-    <div
-      style={{
-        position: 'relative',
-        borderRadius: '14px',
-        overflow: 'hidden',
-        border: '1px solid #dce6f5',
-        background: '#eff4fb',
-        minHeight: '104px',
-      }}
-      aria-label={`Demo route preview from ${pickupLabel} to ${dropLabel}, ${distanceKm} km`}
-    >
-      <svg
-        viewBox="0 0 220 112"
-        width="100%"
-        height="100%"
-        style={{ display: 'block', minHeight: '104px' }}
-        aria-hidden="true"
+  const markers: MapMarkerInput[] = [];
+  if (originCoordinates) {
+    markers.push({
+      id: 'mini-pickup',
+      latitude: originCoordinates.latitude,
+      longitude: originCoordinates.longitude,
+      title: pickupLabel,
+      label: 'P',
+      kind: 'pickup',
+    });
+  }
+  if (destinationCoordinates) {
+    markers.push({
+      id: 'mini-drop',
+      latitude: destinationCoordinates.latitude,
+      longitude: destinationCoordinates.longitude,
+      title: dropLabel,
+      label: 'D',
+      kind: 'destination',
+    });
+  }
+
+  if (markers.length === 0 && (!routePath || routePath.length < 2)) {
+    return (
+      <div
+        style={{
+          borderRadius: '14px',
+          border: '1px solid #dce6f5',
+          background: '#f5f8fd',
+          padding: '14px',
+          minHeight: '104px',
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'center',
+          gap: '6px',
+        }}
+        aria-label={`Route summary from ${pickupLabel} to ${dropLabel}, ${distanceKm} km`}
       >
-        <rect width="220" height="112" fill="#eef3f8" />
-        {/* Light roads grid */}
-        <path
-          d="M0 30 L220 18 M0 68 L220 58 M0 96 L220 88 M45 0 L32 112 M115 0 L102 112 M176 0 L190 112"
-          stroke="#ffffff"
-          strokeWidth="5"
-        />
-        <path
-          d="M180 0 Q196 48 164 112"
-          fill="none"
-          stroke="#d2ebfa"
-          strokeWidth="12"
-          strokeLinecap="round"
-        />
-        {/* Route polyline */}
-        <path
-          d="M36 68 L74 82 L112 58 L142 74 L178 44"
-          fill="none"
-          stroke="#0b66f5"
-          strokeWidth="5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        {/* Intermediate points */}
-        <circle cx="74" cy="82" r="4" fill="#ffffff" stroke="#0b66f5" strokeWidth="2.5" />
-        <circle cx="142" cy="74" r="4" fill="#ffffff" stroke="#0b66f5" strokeWidth="2.5" />
-        {/* Green pickup pin */}
-        <circle cx="36" cy="54" r="9" fill="#0d9b54" />
-        <circle cx="36" cy="54" r="3.5" fill="#ffffff" />
-        {/* Red drop pin */}
-        <circle cx="178" cy="34" r="9" fill="#ef4444" />
-        <circle cx="178" cy="34" r="3.5" fill="#ffffff" />
-      </svg>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '6px',
+            fontSize: '0.78rem',
+            fontWeight: 800,
+            color: '#0b66f5',
+          }}
+        >
+          <MapPin size={14} aria-hidden="true" />
+          <span>{distanceKm} km route</span>
+        </div>
+        <p
+          style={{
+            margin: 0,
+            fontSize: '0.78rem',
+            fontWeight: 600,
+            color: '#465475',
+          }}
+        >
+          {pickupLabel} → {dropLabel}
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ position: 'relative' }}>
+      <GoogleMapView
+        markers={markers}
+        routePath={routePath}
+        height={130}
+        showRecenterButton={false}
+        ariaLabel={`Route map from ${pickupLabel} to ${dropLabel}`}
+      />
       <span
         style={{
           position: 'absolute',
           top: '8px',
-          left: '50%',
-          transform: 'translateX(-50%)',
+          left: '8px',
           backgroundColor: '#ffffff',
           color: 'var(--color-ink-primary)',
           border: '1px solid #dbe4f3',
@@ -77,7 +111,7 @@ export function MiniRoutePreview({
           fontSize: '0.75rem',
           fontWeight: 700,
           boxShadow: '0 2px 6px rgba(15, 29, 74, 0.08)',
-          whiteSpace: 'nowrap',
+          pointerEvents: 'none',
         }}
       >
         {distanceKm} km
@@ -85,4 +119,3 @@ export function MiniRoutePreview({
     </div>
   );
 }
-

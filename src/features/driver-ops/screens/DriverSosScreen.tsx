@@ -18,6 +18,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import type { Coordinates } from '@ishaara/shared-types';
 import { AuthRouteGate } from '@/components/auth/AuthRouteGate';
 import { PageContainer } from '@/components/common/PageContainer';
 import { PrimaryButton } from '@/components/common/PrimaryButton';
@@ -66,10 +67,12 @@ export function DriverSosScreen() {
     label: string;
     source: 'BROWSER_GEO' | 'DEMO_FALLBACK';
     note: string;
+    coordinates?: Coordinates | null;
   }>({
     label: DEMO_LOCATION_PREVIEW.locationName,
     source: 'DEMO_FALLBACK',
-    note: 'Demonstration location preview active.',
+    note: 'Device GPS not yet requested for this session.',
+    coordinates: null,
   });
 
   const [callConfirm, setCallConfirm] = useState<CallConfirmTarget | null>(null);
@@ -148,7 +151,11 @@ export function DriverSosScreen() {
         setLocationState({
           label: `Approx. device coordinates (${lat}, ${lng})`,
           source: 'BROWSER_GEO',
-          note: 'Read from browser Geolocation API on this session (not live dispatch tracking).',
+          note: 'Read from browser Geolocation API on this session.',
+          coordinates: {
+            latitude: pos.coords.latitude,
+            longitude: pos.coords.longitude,
+          },
         });
       },
       () => {
@@ -400,7 +407,11 @@ export function DriverSosScreen() {
               </div>
             </div>
 
-            <LiveLocationPreviewMap locationLabel={locationState.label} />
+            <LiveLocationPreviewMap
+              locationLabel={locationState.label}
+              coordinates={locationState.coordinates ?? null}
+              kind="sos"
+            />
           </section>
 
           {/* Quick Actions */}

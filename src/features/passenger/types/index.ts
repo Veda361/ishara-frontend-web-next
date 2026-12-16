@@ -1,29 +1,60 @@
+import type {
+  BookingDto,
+  BookingStatus,
+  Coordinates,
+  GeoJsonLineStringDto,
+  JourneyProviderType,
+  JourneyTrackingStateDto,
+  LocationHistoryPointDto,
+  MatchedJourneyResultDto,
+  NotificationPreferenceDto,
+  PaymentStatus as BackendPaymentStatus,
+  PaymentTransactionDto,
+  PushDeviceTokenDto,
+  RatingDto,
+  SosIncidentDto,
+  SosIncidentStatus,
+  SosIncidentType,
+  SupportTicketCategory,
+  SupportTicketDetailDto,
+  SupportTicketDto,
+  SupportTicketPriority,
+  VehicleCategory,
+} from '@ishaara/shared-types';
+
 export interface CampusStop {
   id: string;
   name: string;
   area: string;
   city: string;
   category: 'CAMPUS' | 'GATE' | 'TRANSIT';
+  latitude: number;
+  longitude: number;
 }
 
 export interface RideSearchQuery {
   pickupId: string;
   pickupName: string;
   pickupArea: string;
+  pickupCoordinates: Coordinates;
   destinationId: string;
   destinationName: string;
   destinationArea: string;
+  destinationCoordinates: Coordinates;
   dateLabel: string;
   timeSlotLabel: string;
+  departureIso?: string;
   passengersCount: number;
+  vehicleCategories?: VehicleCategory[];
+  maxFarePerSeatMinor?: number;
 }
 
-export type RideFilterChip = 'ALL' | 'PRICE' | 'TIME' | 'NEARBY';
+export type RideFilterChip = 'ALL' | 'PRICE' | 'TIME' | 'NEARBY' | 'INDIVIDUAL' | 'AGENCY';
 
 export type RideSortOption =
   | 'NEAREST'
-  | 'LOWEST_PRICE'
   | 'EARLIEST'
+  | 'LOWEST_FARE'
   | 'HIGHEST_RATED';
 
 export type AvailableRideStatus = 'ACTIVE' | 'STARTING_SOON' | 'FULL';
@@ -41,114 +72,152 @@ export interface RideStopSchedule {
 export interface FareBreakdown {
   baseFareInr: number;
   convenienceFeeInr: number;
+  seatsCount: number;
   totalInr: number;
-  authoritativeSource: 'BACKEND_API' | 'MOCK_ADAPTER';
-  formulaNote: string;
+  currency: string;
 }
 
 export interface AvailableRide {
   id: string;
+  providerType: JourneyProviderType;
+  agencyDisplayName: string | null;
   serviceName: string;
-  vehicleCategory: 'SHUTTLE' | 'AUTO' | 'DIRECT_BUS';
+  vehicleCategory: 'SHUTTLE' | 'AUTO' | 'VAN' | VehicleCategory;
+  vehicleLabel: string;
   vehicleImage: string;
   galleryImages: readonly string[];
   driverName: string;
   driverAvatar: string;
-  driverRating: number;
+  driverRating: number | null;
   reviewCount: number;
   status: AvailableRideStatus;
   fareInr: number;
   convenienceFeeInr: number;
+  farePerSeatMinor: number;
+  currency: string;
+  departureTimeIso: string;
+  estimatedArrivalIso: string | null;
   arrivalMinutes: number;
   arrivalLabel: string;
   distanceAwayKm: number;
   distanceAwayLabel: string;
   routeSummaryLabel: string;
+  originLabel: string;
+  destinationLabel: string;
   estimatedDurationMin: number;
   totalDistanceKm: number;
   availableSeats: number;
   totalSeats: number;
   routeProgressRatio: number;
   hasLiveTracking: boolean;
-  trustIndicators?: {
-    safeVerifiedBy?: string;
-    studentsPreferred?: boolean;
-    punctualityLabel?: string;
+  compatibilityTier?: MatchedJourneyResultDto['matching']['compatibilityTier'];
+  additionalDistanceMeters?: number | null;
+  additionalDurationSeconds?: number | null;
+  routingProviderName?: string | null;
+  routeGeometry?: GeoJsonLineStringDto | null;
+  trustIndicators: {
+    safeVerifiedBy: string;
+    studentsPreferred: boolean;
+    punctualityLabel: string;
   };
   stops: readonly RideStopSchedule[];
 }
 
 export type RideSearchErrorKind =
-  | 'VALIDATION_ERROR'
   | 'NETWORK_ERROR'
-  | 'SERVER_ERROR';
+  | 'SERVER_ERROR'
+  | 'ROUTING_UNAVAILABLE'
+  | 'NO_RESULTS';
 
 export interface RideSearchResult {
   ok: boolean;
-  rides: AvailableRide[];
+  rides: readonly AvailableRide[];
+  authoritativeSource: 'BACKEND_API';
+  total?: number;
+  routingMode?: string;
   errorKind?: RideSearchErrorKind;
   errorMessage?: string;
-  isMock: boolean;
 }
 
 export type PassengerBookingStatus =
   | 'REQUEST_SENT'
+  | 'REQUEST_FAILED'
   | 'DRIVER_ACCEPTED'
   | 'DRIVER_ARRIVING'
   | 'IN_PROGRESS'
   | 'COMPLETED'
-  | 'REQUEST_FAILED'
   | 'CANCELLED';
 
 export type PaymentStatus = 'UNPAID' | 'PENDING' | 'PAID' | 'FAILED';
 
 export type PaymentMethodOption =
+  | 'RAZORPAY'
   | 'UPI'
   | 'WALLET'
   | 'CARD'
-  | 'NET_BANKING'
-  | 'CASH';
+  | 'NET_BANKING';
 
 export interface PassengerBooking {
   id: string;
   requestId: string;
   rideId: string;
+  journeyId: string;
+  backendStatus: BookingStatus;
+  providerType?: JourneyProviderType;
+  agencyId?: string | null;
+  driverProfileId?: string;
   serviceName: string;
-  vehicleImage: string;
   driverName: string;
-  driverAvatar: string;
-  driverRating: number;
+  driverRating: number | null;
   reviewCount: number;
+  driverAvatar: string;
+  vehicleImage: string;
+  pickupId: string;
   pickupName: string;
+  pickupArea: string;
+  pickupCoordinates: Coordinates;
+  destinationId: string;
   destinationName: string;
+  destinationArea: string;
+  dropoffCoordinates: Coordinates;
   dateLabel: string;
   departureTimeRangeLabel: string;
-  distanceKm: number;
+  departureTimeIso: string;
   durationMin: number;
+  distanceKm: number;
   seatsBooked: number;
   status: PassengerBookingStatus;
   paymentStatus: PaymentStatus;
-  fareBreakdown: FareBreakdown;
   paymentMethod?: PaymentMethodOption;
-  paymentMethodLabel?: string;
   transactionId?: string;
-  bookingReference?: string;
+  latestPayment?: BookingDto['latestPayment'];
+  latestRefund?: BookingDto['latestRefund'];
+  cancellationRefundSummary?: BookingDto['cancellationRefundSummary'];
   requestedAtLabel: string;
-  failureReason?: string;
+  expiresAtIso: string;
+  acceptedAtIso?: string | null;
+  confirmedAtIso?: string | null;
+  cancelledAtIso?: string | null;
+  cancellationReason?: string | null;
+  rejectionReason?: string | null;
+  completedAtIso?: string | null;
+  fareBreakdown: FareBreakdown;
   reviewSubmitted?: boolean;
   reviewRating?: number;
   reviewTags?: readonly string[];
   reviewComment?: string;
+  hasLiveTracking?: boolean;
 }
 
 export interface PaymentVerificationResult {
   ok: boolean;
   status: PaymentStatus;
+  payment?: PaymentTransactionDto;
   transactionId?: string;
-  bookingReference?: string;
-  paymentMethodLabel?: string;
+  amountInr: number;
+  verifiedAtIso?: string;
+  errorCode?: string;
   errorMessage?: string;
-  isMock: boolean;
 }
 
 export interface ReviewSubmissionInput {
@@ -170,19 +239,20 @@ export interface PassengerNotification {
   id: string;
   category: Exclude<PassengerNotificationCategory, 'ALL'>;
   group: PassengerNotificationGroup;
+  eventType: string;
+  title: string;
+  body: string;
+  timestampLabel: string;
+  read: boolean;
+  tone: 'blue' | 'green' | 'red' | 'violet' | 'amber' | 'neutral';
   iconKey:
     | 'bus'
     | 'alert'
     | 'megaphone'
-    | 'star'
-    | 'settings'
+    | 'cancel'
     | 'card'
-    | 'failed';
-  tone: 'blue' | 'green' | 'red' | 'violet' | 'amber' | 'neutral';
-  title: string;
-  description: string;
-  timeLabel: string;
-  read: boolean;
+    | 'star'
+    | 'settings';
   destinationHref: string;
 }
 
@@ -194,6 +264,7 @@ export type RideHistoryFilterTab =
 
 export type RideHistoryPeriod =
   | 'THIS_WEEK'
+  | 'LAST_WEEK'
   | 'LAST_MONTH'
   | 'OLDER_MONTHS';
 
@@ -215,6 +286,9 @@ export interface RideHistoryEntry {
   fareInr: number;
   status: Exclude<RideHistoryFilterTab, 'ALL'>;
   destinationHref: string;
+  ratingSubmitted?: boolean;
+  paymentStatus?: BackendPaymentStatus | PaymentStatus;
+  refundStatus?: string | null;
 }
 
 export interface SavedLocationItem {
@@ -223,47 +297,82 @@ export interface SavedLocationItem {
   stopName: string;
   area: string;
   tag: 'HOME' | 'COLLEGE' | 'FREQUENT';
-}
-
-export interface PassengerSafetyIssueReport {
-  id: string;
-  bookingId?: string;
-  category: string;
-  description: string;
-  submittedAtIso: string;
+  coordinates?: Coordinates;
 }
 
 export interface SosTimelineStepItem {
   id: string;
-  title: string;
-  subtitle: string;
+  label: string;
+  subtitle?: string;
   timestampLabel: string;
-  completed: boolean;
+  done: boolean;
+  active?: boolean;
 }
 
 export interface PassengerSosSession {
   active: boolean;
-  sosId: string;
-  startedAtMs: number;
-  contactsNotifiedCount: number;
-  driverName: string | null;
-  rideId: string | null;
-  pickupName: string;
-  destinationName: string;
-  distanceLabel: string;
+  incidentId?: string;
+  bookingId?: string | null;
+  journeyId?: string | null;
+  incidentType: SosIncidentType;
+  backendStatus: SosIncidentStatus;
+  escalationCount: number;
+  startedAtIso: string;
   locationLabel: string;
-  locationSource: 'BROWSER_GPS' | 'UNAVAILABLE_DEMO';
-  events: readonly SosTimelineStepItem[];
+  locationSource: 'BROWSER_GPS' | 'UNAVAILABLE';
+  coordinates?: { latitude: number; longitude: number; accuracyMeters?: number } | null;
+  externalPoliceDispatched: boolean;
+  emergencyContactsCount: number;
+  hasPassengerEmergencyContact: boolean;
+  resolutionNotes?: string | null;
+  steps: readonly SosTimelineStepItem[];
 }
 
 export interface ResolvedSosSummary {
-  sosId: string;
+  incidentId: string;
   triggeredAtLabel: string;
   durationLabel: string;
   locationLabel: string;
-  contactsNotifiedCount: number;
-  driverName: string;
-  supportTeamLabel: string;
+  status: SosIncidentStatus;
+  resolutionNotes?: string | null;
+  emergencyContactsCount: number;
 }
 
+export interface SupportTicketFormInput {
+  category: SupportTicketCategory;
+  priority?: SupportTicketPriority;
+  subject: string;
+  description: string;
+  bookingId?: string;
+  paymentTransactionId?: string;
+}
 
+export interface TrackingLiveViewState {
+  trackingState: JourneyTrackingStateDto | null;
+  history: LocationHistoryPointDto[];
+  loading: boolean;
+  error: string | null;
+}
+
+export type RealtimeConnectionStatus =
+  | 'IDLE'
+  | 'CONNECTING'
+  | 'CONNECTED'
+  | 'RECONNECTING'
+  | 'ERROR'
+  | 'DISCONNECTED';
+
+export type {
+  BookingDto,
+  JourneyTrackingStateDto,
+  NotificationPreferenceDto,
+  PaymentTransactionDto,
+  PushDeviceTokenDto,
+  RatingDto,
+  SosIncidentDto,
+  SosIncidentType,
+  SupportTicketCategory,
+  SupportTicketDetailDto,
+  SupportTicketDto,
+  SupportTicketPriority,
+};

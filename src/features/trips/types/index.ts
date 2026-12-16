@@ -1,3 +1,4 @@
+import type { Coordinates } from '@ishaara/shared-types';
 import type { DriverType } from '@/features/driver-onboarding/types';
 
 export type TripStatus =
@@ -29,6 +30,7 @@ export type TripConfirmationState =
 export interface TripLocation {
   name: string;
   address: string;
+  coordinates?: Coordinates;
 }
 
 export interface TripDraftInput {
@@ -59,6 +61,7 @@ export interface Trip {
   status: TripStatus;
   sourceMode: TripSourceMode;
   transcript?: string;
+  backendJourneyId?: string;
   createdAt: string;
   isMockTrip: boolean;
 }

@@ -19,7 +19,7 @@ import { AuthRouteGate } from '@/components/auth/AuthRouteGate';
 import { APP_ROUTES } from '@/config/routes';
 import { useAuthGuard } from '@/features/auth/hooks/useAuthGuard';
 import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
-import { CAMPUS_STOPS, SUGGESTED_STOP_IDS } from '../data/mockPassengerData';
+import { CAMPUS_STOPS, SUGGESTED_STOP_IDS } from '../data/campusCatalog';
 import { PassengerAppShell } from '../components/PassengerAppShell';
 import commonStyles from '../components/PassengerCommon.module.css';
 import { usePassenger } from '../hooks/usePassenger';
@@ -64,6 +64,10 @@ export function StudentDashboardScreen() {
         destinationId: stop.id,
         destinationName: stop.name,
         destinationArea: stop.area,
+        destinationCoordinates: {
+          latitude: stop.latitude,
+          longitude: stop.longitude,
+        },
       });
     }
     router.push(APP_ROUTES.passenger.results);

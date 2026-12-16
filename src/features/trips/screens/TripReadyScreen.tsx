@@ -172,6 +172,8 @@ export function TripReadyScreen({ tripId }: TripReadyScreenProps) {
           <RouteMapPreview
             pickupLabel={trip.pickup.name}
             dropLabel={trip.drop.name}
+            originCoordinates={trip.pickup.coordinates ?? null}
+            destinationCoordinates={trip.drop.coordinates ?? null}
           />
 
           <NavigationControls

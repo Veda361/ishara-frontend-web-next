@@ -1,20 +1,23 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, Bus, ShieldAlert } from 'lucide-react';
+import { ArrowLeft, Bus, RefreshCw, ShieldAlert, Wifi } from 'lucide-react';
 import { PageContainer } from '@/components/common/PageContainer';
 import { AuthRouteGate } from '@/components/auth/AuthRouteGate';
 import { APP_ROUTES } from '@/config/routes';
 import { useAuthGuard } from '@/features/auth/hooks/useAuthGuard';
 import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
+import { BookingChatPanel } from '../components/BookingChatPanel';
 import { ConfirmationDialog } from '../components/ConfirmationDialog';
 import { MyRideCard } from '../components/MyRideComponents';
 import { PassengerAppShell } from '../components/PassengerAppShell';
 import commonStyles from '../components/PassengerCommon.module.css';
 import { TravelSafetyBottomSheet } from '../components/SafetyComponents';
 import { usePassenger } from '../hooks/usePassenger';
+import { passengerService } from '../services/passengerService';
+import type { LiveJourneyLocation } from '../hooks/usePassengerRealtime';
 import type { PassengerBooking } from '../types';
 
 type MyRidesTab = 'UPCOMING' | 'ONGOING' | 'PAST';
@@ -25,40 +28,80 @@ export function MyRidesScreen() {
     minStep: 'PROFILE_COMPLETED',
     requiredRole: 'PASSENGER',
   });
-  const { state } = useAuthSession();
+  const { user } = useAuthSession();
   const {
     bookings,
+    bookingsLoading,
+    bookingsError,
     liveLocationSharingActive,
+    realtimeStatus,
+    liveLocationsByJourneyId,
+    refreshBookings,
     cancelBooking,
-    advanceBookingStatus,
     toggleLiveLocationSharing,
-    submitSafetyReport,
+    createSupportTicket,
     triggerSos,
   } = usePassenger();
 
   const [tab, setTab] = useState<MyRidesTab>('UPCOMING');
   const [cancelTarget, setCancelTarget] = useState<PassengerBooking | null>(null);
-  const [contactTarget, setContactTarget] = useState<PassengerBooking | null>(
-    null,
-  );
+  const [cancelling, setCancelling] = useState(false);
+  const [chatTarget, setChatTarget] = useState<PassengerBooking | null>(null);
   const [safetySheetOpen, setSafetySheetOpen] = useState(false);
-  const [safetyBooking, setSafetyBooking] = useState<PassengerBooking | null>(
-    null,
-  );
+  const [safetyBooking, setSafetyBooking] = useState<PassengerBooking | null>(null);
+  const [fetchedTracking, setFetchedTracking] = useState<
+    Record<string, LiveJourneyLocation | null>
+  >({});
 
   const grouped = useMemo(() => {
     const upcoming = bookings.filter(
-      (b) =>
-        b.status === 'REQUEST_SENT' ||
-        b.status === 'DRIVER_ACCEPTED' ||
-        b.status === 'DRIVER_ARRIVING',
+      (b) => b.backendStatus === 'PENDING' || b.backendStatus === 'ACCEPTED',
     );
-    const ongoing = bookings.filter((b) => b.status === 'IN_PROGRESS');
+    const ongoing = bookings.filter((b) => b.backendStatus === 'CONFIRMED');
     const past = bookings.filter(
-      (b) => b.status === 'COMPLETED' || b.status === 'CANCELLED',
+      (b) =>
+        b.backendStatus === 'COMPLETED' ||
+        b.backendStatus === 'CANCELLED' ||
+        b.backendStatus === 'REJECTED' ||
+        b.backendStatus === 'EXPIRED',
     );
     return { upcoming, ongoing, past };
   }, [bookings]);
+
+  // Initial REST snapshot for active confirmed rides so tracking displays before next GPS tick
+  useEffect(() => {
+    if (!guard.authorized || grouped.ongoing.length === 0) return;
+    const controller = new AbortController();
+    const journeyIds = Array.from(new Set(grouped.ongoing.map((b) => b.journeyId)));
+
+    void Promise.all(
+      journeyIds.map(async (journeyId) => {
+        const state = await passengerService.getJourneyTracking(
+          journeyId,
+          controller.signal,
+        );
+        if (!controller.signal.aborted && state?.latestLocation) {
+          const loc = state.latestLocation;
+          setFetchedTracking((prev) => ({
+            ...prev,
+            [journeyId]: {
+              journeyId: loc.journeyId,
+              driverId: loc.driverProfileId,
+              latitude: loc.latitude,
+              longitude: loc.longitude,
+              accuracyMeters: loc.accuracyMeters ?? undefined,
+              speedKmh: loc.speedKmh ?? undefined,
+              heading: loc.heading ?? undefined,
+              recordedAt: loc.recordedAt,
+              approximateEta: loc.approximateEta ?? undefined,
+            },
+          }));
+        }
+      }),
+    );
+
+    return () => controller.abort();
+  }, [guard.authorized, grouped.ongoing]);
 
   if (!guard.authorized) {
     return <AuthRouteGate guard={guard} targetName="My Rides" />;
@@ -73,26 +116,33 @@ export function MyRidesScreen() {
 
   const handleOpenSafety = (booking?: PassengerBooking | null) => {
     setSafetyBooking(
-      booking ??
-        grouped.ongoing[0] ??
-        grouped.upcoming[0] ??
-        null,
+      booking ?? grouped.ongoing[0] ?? grouped.upcoming[0] ?? null,
     );
     setSafetySheetOpen(true);
   };
 
-  const handleTriggerSos = async (
-    locationLabel: string,
-    locationSource: 'BROWSER_GPS' | 'UNAVAILABLE_DEMO',
-  ) => {
-    const emergencyContactsCount = state.profile?.emergencyContact ? 1 : 3;
-    await triggerSos({
-      emergencyContactsCount,
-      locationLabel,
-      locationSource,
+  const handleTriggerSos = async (payload: {
+    coordinates?: { latitude: number; longitude: number; accuracyMeters?: number };
+    locationLabel: string;
+    description?: string;
+  }) => {
+    const targetBooking =
+      safetyBooking ?? grouped.ongoing[0] ?? grouped.upcoming[0] ?? null;
+
+    const res = await triggerSos({
+      bookingId: targetBooking?.id,
+      journeyId: targetBooking?.journeyId,
+      incidentType: 'SECURITY_THREAT',
+      coordinates: payload.coordinates,
+      locationLabel: payload.locationLabel,
+      description: payload.description,
     });
-    setSafetySheetOpen(false);
-    router.push(APP_ROUTES.passenger.sos);
+
+    if (res.ok) {
+      setSafetySheetOpen(false);
+      router.push(APP_ROUTES.passenger.sos);
+    }
+    return res;
   };
 
   return (
@@ -112,74 +162,76 @@ export function MyRidesScreen() {
               <div>
                 <h1 className={commonStyles.pageTitle}>My Rides</h1>
                 <p className={commonStyles.pageSubtitle}>
-                  Track requests, active trips, payments, and ride safety
+                  Authoritative bookings, live tracking, chat, and safety
                 </p>
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => handleOpenSafety(null)}
-              style={{
-                padding: '9px 14px',
-                borderRadius: '999px',
-                border: '1px solid #fecdd3',
-                backgroundColor: '#fff3f4',
-                color: '#ef3548',
-                fontSize: '0.8125rem',
-                fontWeight: 800,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                cursor: 'pointer',
-              }}
-            >
-              <ShieldAlert size={15} aria-hidden="true" />
-              <span>Travel Safety</span>
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <span
+                className={
+                  realtimeStatus === 'CONNECTED'
+                    ? commonStyles.pillGreen
+                    : commonStyles.pillAmber
+                }
+                style={{ fontSize: '0.75rem' }}
+              >
+                <Wifi size={12} aria-hidden="true" />
+                <span>
+                  {realtimeStatus === 'CONNECTED'
+                    ? 'Live'
+                    : realtimeStatus === 'RECONNECTING'
+                      ? 'Reconnecting'
+                      : 'Sync'}
+                </span>
+              </span>
+
+              <button
+                type="button"
+                onClick={() => void refreshBookings()}
+                className={commonStyles.backBtn}
+                aria-label="Refresh bookings"
+              >
+                <RefreshCw size={15} aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleOpenSafety(null)}
+                style={{
+                  padding: '9px 14px',
+                  borderRadius: '999px',
+                  border: '1px solid #fecdd3',
+                  backgroundColor: '#fff3f4',
+                  color: '#ef3548',
+                  fontSize: '0.8125rem',
+                  fontWeight: 800,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  cursor: 'pointer',
+                }}
+              >
+                <ShieldAlert size={15} aria-hidden="true" />
+                <span>Travel Safety</span>
+              </button>
+            </div>
           </div>
 
-          {contactTarget ? (
-            <div
-              className={commonStyles.feedbackBannerInfo}
-              role="status"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: '10px',
-                flexWrap: 'wrap',
-              }}
-            >
-              <span>
-                Driver Contact ({contactTarget.driverName} ·{' '}
-                {contactTarget.serviceName}): Mock safety helpline proxy ready.
-              </span>
-              <div style={{ display: 'flex', gap: '10px' }}>
-                <a
-                  href="tel:+919876543210"
-                  style={{ fontWeight: 800, color: '#3025d9' }}
-                >
-                  Open Dialer
-                </a>
-                <button
-                  type="button"
-                  onClick={() => setContactTarget(null)}
-                  style={{
-                    border: 0,
-                    background: 'transparent',
-                    fontWeight: 700,
-                    color: '#5d6480',
-                    cursor: 'pointer',
-                  }}
-                >
-                  Dismiss
-                </button>
-              </div>
+          {bookingsError ? (
+            <div className={commonStyles.feedbackBannerError} role="alert">
+              {bookingsError}
             </div>
           ) : null}
 
-          {/* Tabs */}
+          {chatTarget && user?.id ? (
+            <BookingChatPanel
+              bookingId={chatTarget.id}
+              currentUserId={user.id}
+              driverName={chatTarget.driverName}
+            />
+          ) : null}
+
           <div
             role="tablist"
             aria-label="Ride categories"
@@ -196,7 +248,7 @@ export function MyRidesScreen() {
             {(
               [
                 ['UPCOMING', `Upcoming (${grouped.upcoming.length})`],
-                ['ONGOING', `Ongoing (${grouped.ongoing.length})`],
+                ['ONGOING', `Active (${grouped.ongoing.length})`],
                 ['PAST', `Past (${grouped.past.length})`],
               ] as const
             ).map(([key, label]) => {
@@ -225,7 +277,15 @@ export function MyRidesScreen() {
             })}
           </div>
 
-          {activeList.length === 0 ? (
+          {bookingsLoading && bookings.length === 0 ? (
+            <section
+              className={commonStyles.card}
+              style={{ textAlign: 'center', padding: '28px 20px' }}
+              aria-busy="true"
+            >
+              <p style={{ margin: 0, color: '#777b9b' }}>Loading your bookings...</p>
+            </section>
+          ) : activeList.length === 0 ? (
             <section
               className={commonStyles.card}
               style={{ textAlign: 'center', padding: '32px 20px' }}
@@ -235,7 +295,7 @@ export function MyRidesScreen() {
                 No {tab.toLowerCase()} rides
               </h2>
               <p style={{ margin: '0 0 16px', fontSize: '0.875rem', color: '#777b9b' }}>
-                Search nearby shuttles to book your next campus ride.
+                Search nearby individual or agency journeys to book your ride.
               </p>
               <Link
                 href={APP_ROUTES.passenger.search}
@@ -252,14 +312,19 @@ export function MyRidesScreen() {
                   key={booking.id}
                   booking={booking}
                   tab={tab}
+                  liveLocation={
+                    liveLocationsByJourneyId[booking.journeyId] ??
+                    fetchedTracking[booking.journeyId] ??
+                    null
+                  }
+                  chatActive={chatTarget?.id === booking.id}
                   onRequestCancel={setCancelTarget}
-                  onContactDriver={setContactTarget}
+                  onToggleChat={(target) =>
+                    setChatTarget((prev) =>
+                      prev?.id === target.id ? null : target,
+                    )
+                  }
                   onOpenSafety={handleOpenSafety}
-                  onAdvanceDemoStatus={(id, nextStatus) => {
-                    advanceBookingStatus(id, nextStatus);
-                    if (nextStatus === 'IN_PROGRESS') setTab('ONGOING');
-                    if (nextStatus === 'COMPLETED') setTab('PAST');
-                  }}
                 />
               ))}
             </div>
@@ -267,29 +332,33 @@ export function MyRidesScreen() {
         </PageContainer>
       </main>
 
-      {/* Cancel Request Confirmation Dialog */}
       <ConfirmationDialog
         open={Boolean(cancelTarget)}
-        title="Cancel ride request?"
+        title="Cancel booking?"
         description={
           cancelTarget
-            ? `Are you sure you want to cancel your request on ${cancelTarget.serviceName} (${cancelTarget.pickupName} → ${cancelTarget.destinationName})?`
+            ? `Cancel your booking on ${cancelTarget.serviceName} (${cancelTarget.pickupName} → ${cancelTarget.destinationName})? Eligible refunds follow ISHAARA cancellation policy.`
             : ''
         }
-        confirmLabel="Yes, Cancel Request"
-        cancelLabel="Keep Request"
+        confirmLabel="Yes, Cancel Booking"
+        cancelLabel="Keep Booking"
         tone="danger"
+        busy={cancelling}
         onCancel={() => setCancelTarget(null)}
         onConfirm={() => {
-          if (cancelTarget) {
-            cancelBooking(cancelTarget.id);
-            setCancelTarget(null);
-            setTab('PAST');
-          }
+          if (!cancelTarget || cancelling) return;
+          setCancelling(true);
+          void cancelBooking(cancelTarget.id, 'Cancelled by passenger from My Rides')
+            .then((res) => {
+              if (res.ok) {
+                setTab('PAST');
+                setCancelTarget(null);
+              }
+            })
+            .finally(() => setCancelling(false));
         }}
       />
 
-      {/* Travel Safety Bottom Sheet (Screen 7) */}
       <TravelSafetyBottomSheet
         open={safetySheetOpen}
         booking={safetyBooking}
@@ -297,7 +366,16 @@ export function MyRidesScreen() {
         onClose={() => setSafetySheetOpen(false)}
         onConfirmTriggerSos={handleTriggerSos}
         onShareLocation={toggleLiveLocationSharing}
-        onSubmitReport={submitSafetyReport}
+        onSubmitReport={async (category, description, bookingId) => {
+          const res = await createSupportTicket({
+            category: 'SAFETY_INCIDENT',
+            priority: 'HIGH',
+            subject: category.slice(0, 150),
+            description,
+            ...(bookingId ? { bookingId } : {}),
+          });
+          return { ok: res.ok, errorMessage: res.errorMessage };
+        }}
       />
     </PassengerAppShell>
   );

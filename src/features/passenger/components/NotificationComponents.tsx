@@ -8,7 +8,6 @@ import {
   Megaphone,
   Settings,
   Star,
-  XCircle,
 } from 'lucide-react';
 import type {
   PassengerNotification,
@@ -95,8 +94,6 @@ function renderIcon(key: PassengerNotification['iconKey']) {
       return <Settings size={18} aria-hidden="true" />;
     case 'card':
       return <CreditCard size={18} aria-hidden="true" />;
-    case 'failed':
-      return <XCircle size={18} aria-hidden="true" />;
   }
 }
 
@@ -148,7 +145,7 @@ export function NotificationCard({
             {item.title}
           </p>
           <p style={{ margin: '3px 0 0', fontSize: '0.8125rem', color: '#777b9b', lineHeight: 1.4 }}>
-            {item.description}
+            {item.body}
           </p>
         </div>
       </div>
@@ -156,7 +153,7 @@ export function NotificationCard({
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '6px', flexShrink: 0 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
           <span style={{ fontSize: '0.75rem', color: '#777b9b', fontWeight: 600 }}>
-            {item.timeLabel}
+            {item.timestampLabel}
           </span>
           {!item.read ? (
             <span

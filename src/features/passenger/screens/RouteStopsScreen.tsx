@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import {
@@ -27,15 +27,44 @@ export function RouteStopsScreen({ rideId }: { rideId: string }) {
     minStep: 'PROFILE_COMPLETED',
     requiredRole: 'PASSENGER',
   });
-  const { getRideById, requestRide } = usePassenger();
+  const { getRideById, fetchRideById, requestRide, liveLocationsByJourneyId } =
+    usePassenger();
   const [selectedStopId, setSelectedStopId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [loadingRoute, setLoadingRoute] = useState(false);
+
+  const cachedRide = getRideById(rideId);
+
+  useEffect(() => {
+    if (!guard.authorized || cachedRide) return;
+    const controller = new AbortController();
+    setLoadingRoute(true);
+    void fetchRideById(rideId, controller.signal).finally(() => {
+      if (!controller.signal.aborted) {
+        setLoadingRoute(false);
+      }
+    });
+    return () => controller.abort();
+  }, [guard.authorized, cachedRide, fetchRideById, rideId]);
 
   if (!guard.authorized) {
     return <AuthRouteGate guard={guard} targetName="Route & Stops" />;
   }
 
-  const ride = getRideById(rideId);
+  const ride = cachedRide;
+  if (!ride && loadingRoute) {
+    return (
+      <PassengerAppShell activeTab="explore">
+        <main className={commonStyles.main}>
+          <PageContainer className={commonStyles.container}>
+            <section className={commonStyles.card}>
+              <p>Loading route schedule...</p>
+            </section>
+          </PageContainer>
+        </main>
+      </PassengerAppShell>
+    );
+  }
   if (!ride) {
     return (
       <PassengerAppShell activeTab="explore">
@@ -93,7 +122,11 @@ export function RouteStopsScreen({ rideId }: { rideId: string }) {
 
           <RouteStopsMap
             stops={ride.stops}
-            hasLiveTracking={ride.hasLiveTracking}
+            hasLiveTracking={
+              ride.hasLiveTracking || Boolean(liveLocationsByJourneyId[ride.id])
+            }
+            routeGeometry={ride.routeGeometry ?? null}
+            liveLocation={liveLocationsByJourneyId[ride.id] ?? null}
             onSelectStop={setSelectedStopId}
           />
 
@@ -212,7 +245,11 @@ export function RouteStopsScreen({ rideId }: { rideId: string }) {
                   <p style={{ margin: 0, fontSize: '0.8125rem', color: '#777b9b' }}>
                     {ride.driverName} •{' '}
                     <Star size={12} fill="#f59e0b" color="#f59e0b" style={{ verticalAlign: 'middle' }} />{' '}
-                    {ride.driverRating.toFixed(1)} ({ride.reviewCount})
+                    {ride.driverRating !== null
+                      ? `${ride.driverRating.toFixed(1)} (${ride.reviewCount})`
+                      : ride.providerType === 'AGENCY'
+                        ? ride.agencyDisplayName ?? 'Agency Shuttle'
+                        : 'Verified Driver'}
                   </p>
                 </div>
               </div>

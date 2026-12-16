@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -36,7 +36,9 @@ export function RideDetailsScreen({ rideId }: { rideId: string }) {
   });
   const {
     favoriteRideIds,
+    liveLocationsByJourneyId,
     getRideById,
+    fetchRideById,
     toggleFavoriteRide,
     requestRide,
   } = usePassenger();
@@ -44,12 +46,41 @@ export function RideDetailsScreen({ rideId }: { rideId: string }) {
   const [galleryIndex, setGalleryIndex] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [shareNote, setShareNote] = useState<string | null>(null);
+  const [loadingRoute, setLoadingRoute] = useState(false);
+
+  const cachedRide = getRideById(rideId);
+
+  useEffect(() => {
+    if (!guard.authorized || cachedRide) return;
+    const controller = new AbortController();
+    setLoadingRoute(true);
+    void fetchRideById(rideId, controller.signal).finally(() => {
+      if (!controller.signal.aborted) {
+        setLoadingRoute(false);
+      }
+    });
+    return () => controller.abort();
+  }, [guard.authorized, cachedRide, fetchRideById, rideId]);
 
   if (!guard.authorized) {
     return <AuthRouteGate guard={guard} targetName="Ride Details" />;
   }
 
-  const ride = getRideById(rideId);
+  const ride = cachedRide;
+
+  if (!ride && loadingRoute) {
+    return (
+      <PassengerAppShell activeTab="explore">
+        <main className={commonStyles.main}>
+          <PageContainer className={commonStyles.container}>
+            <section className={commonStyles.card} style={{ textAlign: 'center', padding: '32px' }}>
+              <p style={{ margin: 0, color: '#777b9b' }}>Loading journey route details...</p>
+            </section>
+          </PageContainer>
+        </main>
+      </PassengerAppShell>
+    );
+  }
 
   if (!ride) {
     return (
@@ -230,7 +261,11 @@ export function RideDetailsScreen({ rideId }: { rideId: string }) {
                   <span>{ride.driverName}</span>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#11152f', fontWeight: 700 }}>
                     <Star size={14} fill="#f59e0b" color="#f59e0b" aria-hidden="true" />
-                    {ride.driverRating.toFixed(1)} ({ride.reviewCount})
+                    {ride.driverRating !== null
+                      ? `${ride.driverRating.toFixed(1)} (${ride.reviewCount})`
+                      : ride.providerType === 'AGENCY'
+                        ? ride.agencyDisplayName ?? 'Agency Driver'
+                        : 'Individual Driver'}
                   </span>
                   <span className={commonStyles.pillGreen}>
                     ● {ride.status === 'ACTIVE' ? 'Active' : 'Starting Soon'}
@@ -439,7 +474,11 @@ export function RideDetailsScreen({ rideId }: { rideId: string }) {
 
             <RouteStopsMap
               stops={ride.stops}
-              hasLiveTracking={ride.hasLiveTracking}
+              hasLiveTracking={
+                ride.hasLiveTracking || Boolean(liveLocationsByJourneyId[ride.id])
+              }
+              routeGeometry={ride.routeGeometry ?? null}
+              liveLocation={liveLocationsByJourneyId[ride.id] ?? null}
               compact
             />
           </section>

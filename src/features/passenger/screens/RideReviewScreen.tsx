@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -19,10 +19,12 @@ import { PageContainer } from '@/components/common/PageContainer';
 import { AuthRouteGate } from '@/components/auth/AuthRouteGate';
 import { APP_ROUTES } from '@/config/routes';
 import { useAuthGuard } from '@/features/auth/hooks/useAuthGuard';
-import { REVIEW_FEEDBACK_TAGS } from '../data/mockPassengerData';
+import { REVIEW_FEEDBACK_TAGS } from '../data/campusCatalog';
 import { PassengerAppShell } from '../components/PassengerAppShell';
 import commonStyles from '../components/PassengerCommon.module.css';
 import { usePassenger } from '../hooks/usePassenger';
+import { passengerService } from '../services/passengerService';
+import type { RatingDto } from '../types';
 
 const SENTIMENTS: Record<number, string> = {
   1: 'Needs Improvement',
@@ -46,13 +48,32 @@ export function RideReviewScreen({ bookingId }: { bookingId: string }) {
     minStep: 'PROFILE_COMPLETED',
     requiredRole: 'PASSENGER',
   });
-  const { getBookingById, submitReview } = usePassenger();
+  const { getBookingById, refreshBookingById, submitReview } = usePassenger();
 
   const [rating, setRating] = useState(4);
   const [selectedTags, setSelectedTags] = useState<string[]>(['Safe Driving']);
   const [comment, setComment] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [existingRating, setExistingRating] = useState<RatingDto | null>(null);
+
+  useEffect(() => {
+    if (!guard.authorized) return;
+    const controller = new AbortController();
+    void refreshBookingById(bookingId, controller.signal);
+    void passengerService
+      .getBookingRatings(bookingId, controller.signal)
+      .then((ratings) => {
+        if (controller.signal.aborted) return;
+        const passengerRating = ratings.find(
+          (r) => r.direction === 'PASSENGER_TO_DRIVER',
+        );
+        if (passengerRating) {
+          setExistingRating(passengerRating);
+        }
+      });
+    return () => controller.abort();
+  }, [guard.authorized, bookingId, refreshBookingById]);
 
   if (!guard.authorized) {
     return <AuthRouteGate guard={guard} targetName="Rate Your Ride" />;
@@ -82,7 +103,7 @@ export function RideReviewScreen({ bookingId }: { bookingId: string }) {
     );
   }
 
-  if (booking.status !== 'COMPLETED') {
+  if (booking.backendStatus !== 'COMPLETED') {
     return (
       <PassengerAppShell activeTab="my-rides">
         <main className={commonStyles.main}>
@@ -92,7 +113,7 @@ export function RideReviewScreen({ bookingId }: { bookingId: string }) {
                 Ride Not Yet Completed
               </h1>
               <p style={{ margin: '0 0 18px', color: '#777b9b' }}>
-                Reviews can only be submitted after your trip finishes.
+                Ratings can only be submitted after your trip finishes (current status: {booking.backendStatus}).
               </p>
               <Link
                 href={APP_ROUTES.passenger.myRides}
@@ -108,7 +129,8 @@ export function RideReviewScreen({ bookingId }: { bookingId: string }) {
     );
   }
 
-  if (booking.reviewSubmitted) {
+  if (booking.reviewSubmitted || existingRating) {
+    const scoreShown = existingRating?.score ?? booking.reviewRating ?? rating;
     return (
       <PassengerAppShell activeTab="my-rides">
         <main className={commonStyles.main}>
@@ -119,8 +141,8 @@ export function RideReviewScreen({ bookingId }: { bookingId: string }) {
                 Thank You for Rating!
               </h1>
               <p style={{ margin: '0 0 18px', color: '#777b9b' }}>
-                You rated {booking.driverName} ({booking.serviceName}){' '}
-                {booking.reviewRating}/5 stars. Duplicate reviews are blocked.
+                You rated {booking.driverName} ({booking.serviceName}) {scoreShown}/5 stars.
+                Duplicate reviews for this booking are blocked by the server.
               </p>
               <Link
                 href={APP_ROUTES.passenger.myRides}

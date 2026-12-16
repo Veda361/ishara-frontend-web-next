@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { X } from 'lucide-react';
+import { PlacesAutocompleteInput } from '@/components/maps/PlacesAutocompleteInput';
 import { PrimaryButton } from '@/components/common/PrimaryButton';
 import { SecondaryButton } from '@/components/common/SecondaryButton';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
@@ -87,6 +88,61 @@ export function EditTripForm({
 
         <form onSubmit={handleSubmit} className={styles.form} noValidate>
           <ErrorMessage message={formError} />
+
+          <div className={styles.row2}>
+            <PlacesAutocompleteInput
+              id="trip-pickup-search"
+              label="Search Pickup (Google Places / GPS)"
+              value={values.pickup.name}
+              placeholder="Search verified pickup location..."
+              allowCurrentLocation
+              onInputChange={(text) => {
+                setValues((prev) => ({
+                  ...prev,
+                  pickup: { ...prev.pickup, name: text, coordinates: undefined },
+                }));
+                clearErr('pickupName');
+              }}
+              onSelectPlace={(place) => {
+                setValues((prev) => ({
+                  ...prev,
+                  pickup: {
+                    name: place.label,
+                    address: place.area || place.label,
+                    coordinates: place.coordinates,
+                  },
+                }));
+                clearErr('pickupName');
+                clearErr('pickupAddress');
+              }}
+            />
+            <PlacesAutocompleteInput
+              id="trip-drop-search"
+              label="Search Drop (Google Places)"
+              value={values.drop.name}
+              placeholder="Search verified drop destination..."
+              locationBias={values.pickup.coordinates}
+              onInputChange={(text) => {
+                setValues((prev) => ({
+                  ...prev,
+                  drop: { ...prev.drop, name: text, coordinates: undefined },
+                }));
+                clearErr('dropName');
+              }}
+              onSelectPlace={(place) => {
+                setValues((prev) => ({
+                  ...prev,
+                  drop: {
+                    name: place.label,
+                    address: place.area || place.label,
+                    coordinates: place.coordinates,
+                  },
+                }));
+                clearErr('dropName');
+                clearErr('dropAddress');
+              }}
+            />
+          </div>
 
           <div className={styles.row2}>
             <FormField
