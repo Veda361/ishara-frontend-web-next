@@ -1,19 +1,21 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   ArrowLeft,
+  Bell,
   BellOff,
   CheckCheck,
   MoreVertical,
-  Trash2,
+  RefreshCw,
+  Settings,
 } from 'lucide-react';
 import { PageContainer } from '@/components/common/PageContainer';
 import { AuthRouteGate } from '@/components/auth/AuthRouteGate';
 import { APP_ROUTES } from '@/config/routes';
 import { useAuthGuard } from '@/features/auth/hooks/useAuthGuard';
-import { ConfirmationDialog } from '../components/ConfirmationDialog';
 import {
   NotificationCard,
   NotificationTabs,
@@ -22,6 +24,12 @@ import { PassengerAppShell } from '../components/PassengerAppShell';
 import commonStyles from '../components/PassengerCommon.module.css';
 import { usePassenger } from '../hooks/usePassenger';
 import { passengerService } from '../services/passengerService';
+import {
+  attachForegroundPushListener,
+  enableAndRegisterWebPush,
+  getBrowserNotificationPermission,
+  isWebPushBrowserSupported,
+} from '../services/pushNotifications';
 import type {
   PassengerNotification,
   PassengerNotificationCategory,
@@ -42,16 +50,42 @@ export function PassengerNotificationsScreen() {
   });
   const {
     notifications,
+    notificationsLoading,
     unreadNotificationsCount,
     markNotificationRead,
     markAllNotificationsRead,
-    clearAllNotifications,
+    refreshNotifications,
   } = usePassenger();
 
   const [activeTab, setActiveTab] =
     useState<PassengerNotificationCategory>('ALL');
   const [menuOpen, setMenuOpen] = useState(false);
-  const [showClearConfirm, setShowClearConfirm] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushStatusMsg, setPushStatusMsg] = useState<string | null>(null);
+  const [browserPermission, setBrowserPermission] = useState<
+    NotificationPermission | 'unsupported'
+  >('unsupported');
+
+  useEffect(() => {
+    setBrowserPermission(getBrowserNotificationPermission());
+    if (!guard.authorized) return;
+
+    const controller = new AbortController();
+    void refreshNotifications(controller.signal);
+
+    let cleanupPush: (() => void) | undefined;
+    void attachForegroundPushListener((msg) => {
+      setPushStatusMsg(`${msg.title}${msg.body ? `: ${msg.body}` : ''}`);
+      void refreshNotifications();
+    }).then((unsub) => {
+      cleanupPush = unsub;
+    });
+
+    return () => {
+      controller.abort();
+      cleanupPush?.();
+    };
+  }, [guard.authorized, refreshNotifications]);
 
   const filtered = useMemo(
     () => passengerService.filterNotifications(notifications, activeTab),
@@ -75,16 +109,24 @@ export function PassengerNotificationsScreen() {
 
   const handleOpenNotification = (item: PassengerNotification) => {
     if (!item.read) {
-      markNotificationRead(item.id);
+      void markNotificationRead(item.id);
     }
     router.push(item.destinationHref);
+  };
+
+  const handleEnableWebPush = async () => {
+    if (pushBusy) return;
+    setPushBusy(true);
+    const res = await enableAndRegisterWebPush('ISHAARA Passenger Web');
+    setPushBusy(false);
+    setBrowserPermission(getBrowserNotificationPermission());
+    setPushStatusMsg(res.message);
   };
 
   return (
     <PassengerAppShell activeTab="profile">
       <main className={commonStyles.main}>
         <PageContainer className={commonStyles.container}>
-          {/* Header with Overflow Menu */}
           <div className={commonStyles.headerRow} style={{ position: 'relative' }}>
             <div className={commonStyles.headerLeft}>
               <button
@@ -98,7 +140,16 @@ export function PassengerNotificationsScreen() {
               <h1 className={commonStyles.pageTitle}>Notifications</h1>
             </div>
 
-            <div style={{ position: 'relative' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', position: 'relative' }}>
+              <button
+                type="button"
+                onClick={() => void refreshNotifications()}
+                className={commonStyles.backBtn}
+                aria-label="Refresh notifications"
+              >
+                <RefreshCw size={16} aria-hidden="true" />
+              </button>
+
               <button
                 type="button"
                 onClick={() => setMenuOpen((p) => !p)}
@@ -133,7 +184,7 @@ export function PassengerNotificationsScreen() {
                     role="menuitem"
                     disabled={unreadNotificationsCount === 0}
                     onClick={() => {
-                      markAllNotificationsRead();
+                      void markAllNotificationsRead();
                       setMenuOpen(false);
                     }}
                     style={{
@@ -156,44 +207,89 @@ export function PassengerNotificationsScreen() {
                     <span>Mark all as read</span>
                   </button>
 
-                  <button
-                    type="button"
+                  <Link
+                    href={APP_ROUTES.passenger.settings}
                     role="menuitem"
-                    disabled={notifications.length === 0}
-                    onClick={() => {
-                      setMenuOpen(false);
-                      setShowClearConfirm(true);
-                    }}
+                    onClick={() => setMenuOpen(false)}
                     style={{
                       width: '100%',
                       textAlign: 'left',
                       padding: '10px 12px',
-                      border: 0,
                       borderRadius: '10px',
-                      backgroundColor: 'transparent',
-                      color: '#ef3548',
+                      color: '#11152f',
                       fontWeight: 700,
                       fontSize: '0.84375rem',
                       display: 'flex',
                       alignItems: 'center',
                       gap: '8px',
-                      cursor: 'pointer',
                     }}
                   >
-                    <Trash2 size={16} aria-hidden="true" />
-                    <span>Clear notifications</span>
-                  </button>
+                    <Settings size={16} color="#4035f5" aria-hidden="true" />
+                    <span>Notification Preferences</span>
+                  </Link>
                 </div>
               ) : null}
             </div>
           </div>
+
+          {isWebPushBrowserSupported() && browserPermission !== 'granted' ? (
+            <section
+              className={commonStyles.softLavenderCard}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '12px',
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <Bell size={18} color="#4035f5" aria-hidden="true" />
+                <div>
+                  <strong style={{ display: 'block', fontSize: '0.9rem', color: '#11152f' }}>
+                    Enable Live Ride Push Alerts
+                  </strong>
+                  <span style={{ fontSize: '0.8rem', color: '#5d6480' }}>
+                    {browserPermission === 'denied'
+                      ? 'Browser notification permission is blocked in site settings.'
+                      : 'Receive booking acceptance, arrival, and safety updates via Firebase Web Push.'}
+                  </span>
+                </div>
+              </div>
+              {browserPermission !== 'denied' ? (
+                <button
+                  type="button"
+                  disabled={pushBusy}
+                  onClick={() => void handleEnableWebPush()}
+                  className={commonStyles.primaryCta}
+                  style={{ width: 'auto', padding: '0 16px', minHeight: '38px' }}
+                >
+                  {pushBusy ? 'Enabling...' : 'Enable Push'}
+                </button>
+              ) : null}
+            </section>
+          ) : null}
+
+          {pushStatusMsg ? (
+            <div className={commonStyles.feedbackBannerInfo} role="status">
+              {pushStatusMsg}
+            </div>
+          ) : null}
 
           <NotificationTabs
             activeTab={activeTab}
             onSelectTab={setActiveTab}
           />
 
-          {grouped.length === 0 ? (
+          {notificationsLoading && notifications.length === 0 ? (
+            <section
+              className={commonStyles.card}
+              style={{ textAlign: 'center', padding: '32px 20px' }}
+              aria-busy="true"
+            >
+              <p style={{ margin: 0, color: '#777b9b' }}>Loading notifications...</p>
+            </section>
+          ) : grouped.length === 0 ? (
             <section
               className={commonStyles.card}
               style={{ textAlign: 'center', padding: '36px 20px' }}
@@ -203,8 +299,7 @@ export function PassengerNotificationsScreen() {
                 No notifications
               </h2>
               <p style={{ margin: 0, fontSize: '0.875rem', color: '#777b9b' }}>
-                Ride confirmations, bus arrivals, and payment updates will appear
-                here.
+                Ride confirmations, arrival alerts, and payment updates will appear here.
               </p>
             </section>
           ) : (
@@ -242,21 +337,6 @@ export function PassengerNotificationsScreen() {
           )}
         </PageContainer>
       </main>
-
-      <ConfirmationDialog
-        open={showClearConfirm}
-        title="Clear all notifications?"
-        description="This removes all passenger notification cards from the current session list."
-        confirmLabel="Clear All"
-        cancelLabel="Keep"
-        tone="danger"
-        onCancel={() => setShowClearConfirm(false)}
-        onConfirm={() => {
-          clearAllNotifications();
-          setShowClearConfirm(false);
-        }}
-      />
     </PassengerAppShell>
   );
 }
-

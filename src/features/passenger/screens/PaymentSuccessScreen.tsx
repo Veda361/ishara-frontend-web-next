@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -29,7 +30,14 @@ export function PaymentSuccessScreen({ bookingId }: { bookingId: string }) {
     minStep: 'PROFILE_COMPLETED',
     requiredRole: 'PASSENGER',
   });
-  const { getBookingById } = usePassenger();
+  const { getBookingById, refreshBookingById } = usePassenger();
+
+  useEffect(() => {
+    if (!guard.authorized) return;
+    const controller = new AbortController();
+    void refreshBookingById(bookingId, controller.signal);
+    return () => controller.abort();
+  }, [guard.authorized, bookingId, refreshBookingById]);
 
   if (!guard.authorized) {
     return <AuthRouteGate guard={guard} targetName="Payment Confirmation" />;
@@ -133,7 +141,11 @@ export function PaymentSuccessScreen({ bookingId }: { bookingId: string }) {
                     <p style={{ margin: '2px 0 0', fontSize: '0.84375rem', color: '#777b9b' }}>
                       {booking.driverName} •{' '}
                       <Star size={12} fill="#f59e0b" color="#f59e0b" style={{ verticalAlign: 'middle' }} />{' '}
-                      {booking.driverRating.toFixed(1)} ({booking.reviewCount})
+                      {booking.driverRating !== null
+                        ? `${booking.driverRating.toFixed(1)} (${booking.reviewCount})`
+                        : booking.providerType === 'AGENCY'
+                          ? 'Agency Ride'
+                          : 'Verified Ride'}
                     </p>
                   </div>
                 </div>
@@ -172,7 +184,7 @@ export function PaymentSuccessScreen({ bookingId }: { bookingId: string }) {
                     Payment Method
                   </span>
                   <strong style={{ color: '#11152f' }}>
-                    {booking.paymentMethodLabel ?? 'UPI'}
+                    {(booking.latestPayment?.providerName ?? 'razorpay').toUpperCase()}
                   </strong>
                 </div>
 
@@ -182,7 +194,7 @@ export function PaymentSuccessScreen({ bookingId }: { bookingId: string }) {
                     Transaction ID
                   </span>
                   <strong style={{ color: '#11152f' }}>
-                    {booking.transactionId}
+                    {booking.transactionId ?? booking.latestPayment?.id ?? 'Verified'}
                   </strong>
                 </div>
 
@@ -192,7 +204,7 @@ export function PaymentSuccessScreen({ bookingId }: { bookingId: string }) {
                     Booking ID
                   </span>
                   <strong style={{ color: '#11152f' }}>
-                    {booking.bookingReference}
+                    {booking.id}
                   </strong>
                 </div>
               </div>

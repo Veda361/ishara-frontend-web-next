@@ -113,10 +113,11 @@ interface TravelSafetyBottomSheetProps {
   booking: PassengerBooking | null;
   liveLocationSharingActive: boolean;
   onClose: () => void;
-  onConfirmTriggerSos: (
-    locationLabel: string,
-    locationSource: 'BROWSER_GPS' | 'UNAVAILABLE_DEMO',
-  ) => Promise<void>;
+  onConfirmTriggerSos: (payload: {
+    coordinates?: { latitude: number; longitude: number; accuracyMeters?: number };
+    locationLabel: string;
+    description?: string;
+  }) => Promise<{ ok: boolean; errorMessage?: string }>;
   onShareLocation: (enabled: boolean) => void;
   onSubmitReport: (
     category: string,
@@ -146,49 +147,66 @@ export function TravelSafetyBottomSheet({
   if (!open) return null;
 
   const resolveLocationAnd = (
-    cb: (
-      label: string,
-      source: 'BROWSER_GPS' | 'UNAVAILABLE_DEMO',
-    ) => Promise<void> | void,
+    cb: (params: {
+      label: string;
+      coordinates?: { latitude: number; longitude: number; accuracyMeters?: number };
+    }) => Promise<void> | void,
   ) => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      void cb('SRGI Campus Corridor (Location unavailable)', 'UNAVAILABLE_DEMO');
+      void cb({ label: 'Location permission unavailable' });
       return;
     }
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        const lat = pos.coords.latitude.toFixed(4);
-        const lng = pos.coords.longitude.toFixed(4);
-        void cb(`Device GPS (${lat}, ${lng})`, 'BROWSER_GPS');
+        const coordinates = {
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+          ...(pos.coords.accuracy ? { accuracyMeters: pos.coords.accuracy } : {}),
+        };
+        void cb({
+          label: `Device GPS (${coordinates.latitude.toFixed(4)}, ${coordinates.longitude.toFixed(4)})`,
+          coordinates,
+        });
       },
       () => {
-        void cb(
-          'SRGI Campus Corridor (Permission denied — demo fallback)',
-          'UNAVAILABLE_DEMO',
-        );
+        void cb({ label: 'Location permission declined — SOS sent without coordinates' });
       },
       { timeout: 5000 },
     );
   };
 
   const handleShareLocationAction = () => {
-    resolveLocationAnd((locLabel, source) => {
+    resolveLocationAnd(({ label, coordinates }) => {
       onShareLocation(!liveLocationSharingActive);
       setStatusNote(
         !liveLocationSharingActive
-          ? source === 'BROWSER_GPS'
-            ? `Sharing preview enabled with trusted contact at ${locLabel}.`
-            : `GPS permission unavailable (${locLabel}). Demo location sharing enabled locally.`
-          : 'Live location sharing stopped.',
+          ? coordinates
+            ? `GPS telemetry check active at ${label}.`
+            : `${label}.`
+          : 'Live location sharing paused.',
       );
     });
   };
 
   const handleConfirmSos = () => {
     setSosBusy(true);
-    resolveLocationAnd(async (locLabel, source) => {
-      await onConfirmTriggerSos(locLabel, source);
+    setReportErr(null);
+    resolveLocationAnd(async ({ label, coordinates }) => {
+      const res = await onConfirmTriggerSos({
+        coordinates,
+        locationLabel: label,
+        description: booking
+          ? `SOS requested on ride ${booking.pickupName} -> ${booking.destinationName}`
+          : 'Passenger emergency SOS request',
+      });
       setSosBusy(false);
+      if (!res.ok) {
+        setReportErr(
+          res.errorMessage ??
+            'Could not create backend SOS record. Dial 112 / 100 in urgent emergencies.',
+        );
+        return;
+      }
       setShowSosConfirm(false);
     });
   };
@@ -200,12 +218,12 @@ export function TravelSafetyBottomSheet({
     const res = await onSubmitReport(reportCat, reportText, booking?.id);
     setReportBusy(false);
     if (!res.ok) {
-      setReportErr(res.errorMessage ?? 'Please enter issue details.');
+      setReportErr(res.errorMessage ?? 'Please enter at least 10 characters.');
       return;
     }
     setReportText('');
     setSubView('MENU');
-    setStatusNote('Safety issue logged locally (Demo support endpoint).');
+    setStatusNote('Safety ticket submitted to ISHAARA Support.');
   };
 
   return (
@@ -573,7 +591,7 @@ export function EmergencyMap({
         height="100%"
         style={{ display: 'block', minHeight: '260px', maxHeight: '340px' }}
         role="img"
-        aria-label={`Emergency route between ${session.pickupName} and ${session.destinationName}`}
+        aria-label={`Emergency alert map (${session.locationLabel})`}
       >
         <rect width="440" height="270" fill="#eef4ee" />
         <path
@@ -602,8 +620,8 @@ export function EmergencyMap({
         <circle cx="220" cy="108" r="30" fill="rgba(239, 53, 72, 0.24)" />
         <circle cx="220" cy="108" r="17" fill="#ef3548" stroke="#ffffff" strokeWidth="3" />
 
-        {/* Shuttle Vehicle Icon (Only when ride is linked) */}
-        {session.driverName ? (
+        {/* Shuttle Vehicle Icon (Only when journey is linked) */}
+        {session.journeyId ? (
           <g transform="translate(215, 148)">
             <circle r="13" fill="#0b46f6" stroke="#ffffff" strokeWidth="2.5" />
           </g>
@@ -613,7 +631,7 @@ export function EmergencyMap({
         <circle cx="335" cy="102" r="10" fill="#ef3548" stroke="#ffffff" strokeWidth="3" />
       </svg>
 
-      {/* Pickup & Destination Map Chips */}
+      {/* Pickup & Incident Chips */}
       <div
         style={{
           position: 'absolute',
@@ -627,9 +645,11 @@ export function EmergencyMap({
         }}
       >
         <strong style={{ display: 'block', color: '#11152f' }}>
-          ● {session.pickupName}
+          ● {session.locationLabel}
         </strong>
-        <span style={{ color: '#777b9b' }}>Your location</span>
+        <span style={{ color: '#777b9b' }}>
+          {session.locationSource === 'BROWSER_GPS' ? 'GPS Attached' : 'Location Unavailable'}
+        </span>
       </div>
 
       <div
@@ -645,10 +665,10 @@ export function EmergencyMap({
         }}
       >
         <strong style={{ display: 'block', color: '#11152f' }}>
-          {session.destinationName}
+          Status: {session.backendStatus}
         </strong>
         <span style={{ color: '#777b9b' }}>
-          Destination · {session.distanceLabel}
+          Type: {session.incidentType}
         </span>
       </div>
 
@@ -702,7 +722,7 @@ export function EmergencyMap({
             cursor: 'pointer',
           }}
         >
-          {session.driverName ? (
+          {session.journeyId ? (
             <Bus size={14} aria-hidden="true" />
           ) : (
             <Navigation size={14} aria-hidden="true" />
@@ -762,7 +782,7 @@ export function SOSStatusTimeline({
                   width: '28px',
                   height: '28px',
                   borderRadius: '999px',
-                  backgroundColor: ev.completed ? '#16a765' : '#4035f5',
+                  backgroundColor: ev.done ? '#16a765' : '#4035f5',
                   color: '#ffffff',
                   display: 'inline-flex',
                   alignItems: 'center',
@@ -770,7 +790,7 @@ export function SOSStatusTimeline({
                   flexShrink: 0,
                 }}
               >
-                {ev.completed ? (
+                {ev.done ? (
                   <Check size={14} aria-hidden="true" />
                 ) : (
                   <Clock size={14} aria-hidden="true" />
@@ -778,11 +798,13 @@ export function SOSStatusTimeline({
               </span>
               <div>
                 <strong style={{ display: 'block', fontSize: '0.92rem', color: '#11152f' }}>
-                  {ev.title}
+                  {ev.label}
                 </strong>
-                <span style={{ fontSize: '0.8rem', color: '#777b9b' }}>
-                  {ev.subtitle}
-                </span>
+                {ev.subtitle ? (
+                  <span style={{ fontSize: '0.8rem', color: '#777b9b' }}>
+                    {ev.subtitle}
+                  </span>
+                ) : null}
               </div>
             </div>
 

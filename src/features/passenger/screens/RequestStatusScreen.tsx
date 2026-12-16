@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -15,10 +15,13 @@ import {
   Star,
   X,
 } from 'lucide-react';
+import { GoogleMapView, type MapMarkerInput } from '@/components/maps/GoogleMapView';
 import { PageContainer } from '@/components/common/PageContainer';
 import { AuthRouteGate } from '@/components/auth/AuthRouteGate';
 import { APP_ROUTES } from '@/config/routes';
 import { useAuthGuard } from '@/features/auth/hooks/useAuthGuard';
+import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
+import { BookingChatPanel } from '../components/BookingChatPanel';
 import { PassengerAppShell } from '../components/PassengerAppShell';
 import commonStyles from '../components/PassengerCommon.module.css';
 import { RequestTimeline as RideRequestTimeline } from '../components/RequestTimeline';
@@ -30,16 +33,27 @@ export function RequestStatusScreen({ requestId }: { requestId: string }) {
     minStep: 'PROFILE_COMPLETED',
     requiredRole: 'PASSENGER',
   });
+  const { user } = useAuthSession();
   const {
     failedAttempt,
+    liveLocationsByJourneyId,
     getBookingByRequestId,
+    refreshBookingById,
+    cancelBooking,
     getRideById,
     retryFailedRideRequest,
-    advanceBookingStatus,
   } = usePassenger();
 
   const [retrying, setRetrying] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!guard.authorized || requestId.startsWith('failed-')) return;
+    const controller = new AbortController();
+    void refreshBookingById(requestId, controller.signal);
+    return () => controller.abort();
+  }, [guard.authorized, requestId, refreshBookingById]);
 
   if (!guard.authorized) {
     return <AuthRouteGate guard={guard} targetName="Ride Request Status" />;
@@ -182,7 +196,10 @@ export function RequestStatusScreen({ requestId }: { requestId: string }) {
                         {failedRide.serviceName}
                       </strong>
                       <p style={{ margin: 0, fontSize: '0.8125rem', color: '#777b9b' }}>
-                        {failedRide.driverName} • ★ {failedRide.driverRating.toFixed(1)} ({failedRide.reviewCount})
+                        {failedRide.driverName} •{' '}
+                        {failedRide.driverRating !== null
+                          ? `★ ${failedRide.driverRating.toFixed(1)} (${failedRide.reviewCount})`
+                          : failedRide.providerType}
                       </p>
                     </div>
                     <span className={commonStyles.pillGreen}>● Active</span>
@@ -248,6 +265,37 @@ export function RequestStatusScreen({ requestId }: { requestId: string }) {
     booking.status === 'DRIVER_ARRIVING' ||
     booking.status === 'IN_PROGRESS' ||
     booking.status === 'COMPLETED';
+  const liveLoc = liveLocationsByJourneyId[booking.journeyId];
+  const bookedRide = getRideById(booking.rideId);
+  const trackingMarkers: MapMarkerInput[] = [
+    {
+      id: 'booking-pickup',
+      latitude: booking.pickupCoordinates.latitude,
+      longitude: booking.pickupCoordinates.longitude,
+      title: booking.pickupName,
+      label: 'P',
+      kind: 'pickup',
+    },
+    {
+      id: 'booking-dropoff',
+      latitude: booking.dropoffCoordinates.latitude,
+      longitude: booking.dropoffCoordinates.longitude,
+      title: booking.destinationName,
+      label: 'D',
+      kind: 'destination',
+    },
+    ...(liveLoc
+      ? [
+          {
+            id: `driver-${liveLoc.driverId}`,
+            latitude: liveLoc.latitude,
+            longitude: liveLoc.longitude,
+            title: 'Live Driver Location',
+            kind: 'driver' as const,
+          },
+        ]
+      : []),
+  ];
 
   return (
     <PassengerAppShell activeTab="my-rides">
@@ -341,7 +389,11 @@ export function RequestStatusScreen({ requestId }: { requestId: string }) {
                   <p style={{ margin: '2px 0 0', fontSize: '0.84375rem', color: '#777b9b' }}>
                     {booking.driverName} •{' '}
                     <Star size={12} fill="#f59e0b" color="#f59e0b" style={{ verticalAlign: 'middle' }} />{' '}
-                    {booking.driverRating.toFixed(1)} ({booking.reviewCount})
+                    {booking.driverRating !== null
+                      ? `${booking.driverRating.toFixed(1)} (${booking.reviewCount})`
+                      : booking.providerType === 'AGENCY'
+                        ? 'Agency Ride'
+                        : 'Individual Ride'}
                   </p>
                 </div>
                 <span
@@ -382,12 +434,24 @@ export function RequestStatusScreen({ requestId }: { requestId: string }) {
                   </strong>
                   <p style={{ margin: 0, fontSize: '0.78rem', color: '#777b9b' }}>
                     ~{booking.durationMin} min ({booking.distanceKm} km)
+                    {liveLoc?.approximateEta
+                      ? ` · Live ETA ~${Math.max(1, Math.round(liveLoc.approximateEta.estimatedDurationSeconds / 60))} min`
+                      : ''}
                   </p>
                 </div>
               </div>
+
+              <div style={{ marginTop: '14px' }}>
+                <GoogleMapView
+                  markers={trackingMarkers}
+                  routePath={bookedRide?.routeGeometry?.coordinates}
+                  height={200}
+                  ariaLabel="Booking pickup, destination, and live driver map"
+                />
+              </div>
             </div>
 
-            {booking.status === 'REQUEST_SENT' ? (
+            {booking.backendStatus === 'PENDING' ? (
               <div
                 style={{
                   marginTop: '14px',
@@ -404,25 +468,53 @@ export function RequestStatusScreen({ requestId }: { requestId: string }) {
                 }}
               >
                 <span style={{ color: '#5d6480' }}>
-                  Mock Adapter: Pending backend driver acceptance confirmation.
+                  Seats held until {new Date(booking.expiresAtIso).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}. Waiting for live driver acceptance via Socket.IO / polling.
                 </span>
                 <button
                   type="button"
-                  onClick={() =>
-                    advanceBookingStatus(booking.id, 'DRIVER_ACCEPTED')
-                  }
+                  disabled={cancelling}
+                  onClick={() => {
+                    setCancelling(true);
+                    void cancelBooking(booking.id, 'Cancelled while pending acceptance').finally(
+                      () => setCancelling(false),
+                    );
+                  }}
                   style={{
                     padding: '6px 12px',
                     borderRadius: '999px',
-                    border: 0,
-                    backgroundColor: '#16a765',
-                    color: '#ffffff',
+                    border: '1px solid #fecdd3',
+                    backgroundColor: '#fff3f4',
+                    color: '#ef3548',
                     fontWeight: 700,
                     cursor: 'pointer',
                   }}
                 >
-                  Simulate Driver Acceptance
+                  {cancelling ? 'Cancelling...' : 'Cancel Request'}
                 </button>
+              </div>
+            ) : null}
+
+            {booking.backendStatus === 'ACCEPTED' && booking.paymentStatus !== 'PAID' ? (
+              <div style={{ marginTop: '16px' }}>
+                <Link
+                  href={APP_ROUTES.passenger.fare(booking.id)}
+                  className={commonStyles.primaryCta}
+                >
+                  <span>Proceed to Fare &amp; Razorpay Payment</span>
+                  <ArrowRight size={18} aria-hidden="true" />
+                </Link>
+              </div>
+            ) : null}
+
+            {user?.id &&
+            (booking.backendStatus === 'ACCEPTED' ||
+              booking.backendStatus === 'CONFIRMED') ? (
+              <div style={{ marginTop: '16px', textAlign: 'left' }}>
+                <BookingChatPanel
+                  bookingId={booking.id}
+                  currentUserId={user.id}
+                  driverName={booking.driverName}
+                />
               </div>
             ) : null}
 

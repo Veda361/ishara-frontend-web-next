@@ -1,30 +1,35 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   ArrowLeft,
-  Banknote,
-  Building2,
-  ChevronRight,
   CreditCard,
   Lock,
+  RefreshCw,
   ShieldCheck,
-  Smartphone,
-  Star,
-  Wallet,
 } from 'lucide-react';
+import { createIdempotencyKey } from '@ishaara/api-client';
 import { PageContainer } from '@/components/common/PageContainer';
 import { AuthRouteGate } from '@/components/auth/AuthRouteGate';
 import { APP_ROUTES } from '@/config/routes';
 import { useAuthGuard } from '@/features/auth/hooks/useAuthGuard';
+import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
 import { PassengerAppShell } from '../components/PassengerAppShell';
 import commonStyles from '../components/PassengerCommon.module.css';
 import { usePassenger } from '../hooks/usePassenger';
-import { formatCurrencyInr } from '../services/passengerService';
-import type { PaymentMethodOption } from '../types';
+import {
+  formatCurrencyInr,
+  loadRazorpayCheckoutScript,
+  type RazorpayCheckoutHandlerResponse,
+} from '../services/passengerService';
+
+interface RazorpayCheckoutInstance {
+  open: () => void;
+  on: (event: string, cb: (payload: { error?: { description?: string } }) => void) => void;
+}
 
 export function PaymentMethodScreen({ bookingId }: { bookingId: string }) {
   const router = useRouter();
@@ -32,20 +37,31 @@ export function PaymentMethodScreen({ bookingId }: { bookingId: string }) {
     minStep: 'PROFILE_COMPLETED',
     requiredRole: 'PASSENGER',
   });
+  const { user } = useAuthSession();
   const {
-    walletBalanceInr,
     getBookingById,
-    processBookingPayment,
+    refreshBookingById,
+    createPaymentOrder,
+    verifyRazorpayPayment,
+    pollPaymentAndBooking,
   } = usePassenger();
 
-  const [selectedMethod, setSelectedMethod] =
-    useState<PaymentMethodOption>('UPI');
   const [processing, setProcessing] = useState(false);
+  const [polling, setPolling] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [isPendingState, setIsPendingState] = useState(false);
+  const [activePaymentId, setActivePaymentId] = useState<string | null>(null);
+  const [orderIdempotencyKey] = useState(() => createIdempotencyKey('pay'));
+
+  useEffect(() => {
+    if (!guard.authorized) return;
+    const controller = new AbortController();
+    void refreshBookingById(bookingId, controller.signal);
+    return () => controller.abort();
+  }, [guard.authorized, bookingId, refreshBookingById]);
 
   if (!guard.authorized) {
-    return <AuthRouteGate guard={guard} targetName="Payment Method" />;
+    return <AuthRouteGate guard={guard} targetName="Booking Checkout" />;
   }
 
   const booking = getBookingById(bookingId);
@@ -82,7 +98,7 @@ export function PaymentMethodScreen({ bookingId }: { bookingId: string }) {
                 Already Paid &amp; Confirmed
               </h1>
               <p style={{ margin: '0 0 16px', color: '#777b9b' }}>
-                Transaction {booking.transactionId} is already verified.
+                Transaction {booking.transactionId ?? booking.latestPayment?.id} is verified.
               </p>
               <Link
                 href={APP_ROUTES.passenger.paymentSuccess(booking.id)}
@@ -99,74 +115,143 @@ export function PaymentMethodScreen({ bookingId }: { bookingId: string }) {
   }
 
   const totalAmount = booking.fareBreakdown.totalInr;
+  const canPayNow = booking.backendStatus === 'ACCEPTED';
 
-  const methods: readonly {
-    id: PaymentMethodOption;
-    title: string;
-    subtitle: string;
-    icon: typeof Smartphone;
-    iconColor: string;
-  }[] = [
-    {
-      id: 'UPI',
-      title: 'UPI',
-      subtitle: 'Pay using any UPI app',
-      icon: Smartphone,
-      iconColor: '#16a765',
-    },
-    {
-      id: 'WALLET',
-      title: 'Wallet',
-      subtitle: `Available balance: ${formatCurrencyInr(walletBalanceInr, 2)}`,
-      icon: Wallet,
-      iconColor: '#4035f5',
-    },
-    {
-      id: 'CARD',
-      title: 'Debit / Credit Card',
-      subtitle: 'Visa, Mastercard, RuPay (gateway hosted — card details not stored locally)',
-      icon: CreditCard,
-      iconColor: '#2563eb',
-    },
-    {
-      id: 'NET_BANKING',
-      title: 'Net Banking',
-      subtitle: 'All major banks',
-      icon: Building2,
-      iconColor: '#3025d9',
-    },
-    {
-      id: 'CASH',
-      title: 'Pay with Cash',
-      subtitle: 'Pay directly to driver (when cash option is enabled)',
-      icon: Banknote,
-      iconColor: '#16a765',
-    },
-  ];
+  const handlePollStatus = async () => {
+    setPolling(true);
+    const paymentIdToCheck = activePaymentId ?? booking.latestPayment?.id;
+    const updated = paymentIdToCheck
+      ? await pollPaymentAndBooking(paymentIdToCheck, booking.id)
+      : null;
+    await refreshBookingById(booking.id);
+    setPolling(false);
 
-  const handlePay = async () => {
-    if (processing) return;
+    if (updated?.status === 'CAPTURED') {
+      router.push(APP_ROUTES.passenger.paymentSuccess(booking.id));
+    } else if (updated?.status === 'FAILED') {
+      setIsPendingState(false);
+      setStatusError(updated.failureReason ?? 'Payment failed at gateway.');
+    }
+  };
+
+  const handleStartRazorpayCheckout = async () => {
+    if (processing || !canPayNow) return;
     setProcessing(true);
     setStatusError(null);
     setIsPendingState(false);
 
-    const res = await processBookingPayment(booking.id, selectedMethod);
-    setProcessing(false);
+    const orderRes = await createPaymentOrder(booking.id, orderIdempotencyKey);
+    if (!orderRes.ok || !orderRes.order) {
+      setProcessing(false);
+      setStatusError(orderRes.errorMessage ?? 'Unable to initialize payment order.');
+      return;
+    }
 
-    if (res.status === 'PENDING') {
+    const order = orderRes.order;
+    setActivePaymentId(order.id);
+
+    if (order.status === 'CAPTURED') {
+      await refreshBookingById(booking.id);
+      setProcessing(false);
+      router.push(APP_ROUTES.passenger.paymentSuccess(booking.id));
+      return;
+    }
+
+    const publicKey = order.checkout?.publicKey;
+    if (order.isMock || order.providerName !== 'razorpay' || !publicKey) {
+      setProcessing(false);
       setIsPendingState(true);
       setStatusError(
-        res.errorMessage ?? 'Payment confirmation is pending verification.',
+        'Razorpay checkout public key or gateway configuration is unavailable. Synthetic browser confirmation is disabled.',
       );
       return;
     }
 
-    if (!res.ok || res.status !== 'PAID') {
-      setStatusError(res.errorMessage ?? 'Payment verification failed.');
+    try {
+      await loadRazorpayCheckoutScript();
+    } catch (err) {
+      setProcessing(false);
+      setStatusError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to load Razorpay Checkout.',
+      );
       return;
     }
 
-    router.push(APP_ROUTES.passenger.paymentSuccess(booking.id));
+    const RazorpayCtor = (
+      window as unknown as {
+        Razorpay?: new (opts: Record<string, unknown>) => RazorpayCheckoutInstance;
+      }
+    ).Razorpay;
+
+    if (!RazorpayCtor) {
+      setProcessing(false);
+      setStatusError('Razorpay SDK unavailable in browser.');
+      return;
+    }
+
+    const rzp = new RazorpayCtor({
+      key: publicKey,
+      amount: order.amountMinorUnits,
+      currency: order.currency,
+      name: 'ISHAARA',
+      description: `${booking.pickupName} → ${booking.destinationName}`,
+      order_id: order.providerOrderId,
+      prefill: {
+        name: user?.name ?? '',
+        email: user?.email ?? '',
+        contact: user?.phoneNumber ?? '',
+      },
+      notes: {
+        bookingId: booking.id,
+        paymentId: order.id,
+      },
+      theme: {
+        color: '#4035f5',
+      },
+      handler: async (response: RazorpayCheckoutHandlerResponse) => {
+        setIsPendingState(true);
+        const verifyRes = await verifyRazorpayPayment({
+          bookingId: booking.id,
+          paymentId: order.id,
+          providerOrderId: response.razorpay_order_id,
+          providerPaymentId: response.razorpay_payment_id,
+          signature: response.razorpay_signature,
+        });
+
+        setProcessing(false);
+        if (verifyRes.ok && verifyRes.status === 'PAID') {
+          router.push(APP_ROUTES.passenger.paymentSuccess(booking.id));
+          return;
+        }
+
+        setIsPendingState(verifyRes.status === 'PENDING');
+        setStatusError(
+          verifyRes.errorMessage ??
+            'Gateway callback received; awaiting authoritative backend payment capture.',
+        );
+      },
+      modal: {
+        ondismiss: () => {
+          setProcessing(false);
+          setIsPendingState(true);
+          setStatusError(
+            'Checkout closed before completion. Use Check Status if you completed UPI/card payment.',
+          );
+        },
+      },
+    });
+
+    rzp.on('payment.failed', (failure) => {
+      setProcessing(false);
+      setIsPendingState(false);
+      setStatusError(
+        failure?.error?.description ?? 'Payment failed inside Razorpay Checkout.',
+      );
+    });
+
+    rzp.open();
   };
 
   return (
@@ -186,15 +271,14 @@ export function PaymentMethodScreen({ bookingId }: { bookingId: string }) {
                 <ArrowLeft size={18} aria-hidden="true" />
               </button>
               <div>
-                <h1 className={commonStyles.pageTitle}>Payment Method</h1>
+                <h1 className={commonStyles.pageTitle}>Razorpay Checkout</h1>
                 <p className={commonStyles.pageSubtitle}>
-                  Backend-verified payment flow (Demo payment adapter)
+                  Server-verified order creation &amp; cryptographic signature capture
                 </p>
               </div>
             </div>
           </div>
 
-          {/* Ride Summary Header */}
           <section className={commonStyles.card}>
             <div
               style={{
@@ -217,13 +301,13 @@ export function PaymentMethodScreen({ bookingId }: { bookingId: string }) {
                     {booking.serviceName}
                   </h2>
                   <p style={{ margin: '2px 0 0', fontSize: '0.8125rem', color: '#777b9b' }}>
-                    {booking.driverName} •{' '}
-                    <Star size={12} fill="#f59e0b" color="#f59e0b" style={{ verticalAlign: 'middle' }} />{' '}
-                    {booking.driverRating.toFixed(1)} ({booking.reviewCount})
+                    {booking.driverName} · Status: {booking.backendStatus}
                   </p>
                 </div>
               </div>
-              <span className={commonStyles.pillAmber}>Upcoming</span>
+              <span className={commonStyles.pillAmber}>
+                {booking.backendStatus}
+              </span>
             </div>
 
             <div
@@ -248,14 +332,20 @@ export function PaymentMethodScreen({ bookingId }: { bookingId: string }) {
               </div>
               <div style={{ textAlign: 'right' }}>
                 <p style={{ margin: 0, fontSize: '1.25rem', fontWeight: 800 }}>
-                  {formatCurrencyInr(totalAmount)}
+                  {formatCurrencyInr(totalAmount, 2)}
                 </p>
                 <p style={{ margin: 0, fontSize: '0.75rem', color: '#777b9b' }}>
-                  Total Fare
+                  Authoritative Total ({booking.fareBreakdown.currency})
                 </p>
               </div>
             </div>
           </section>
+
+          {!canPayNow ? (
+            <div className={commonStyles.feedbackBannerInfo} role="status">
+              Checkout is only enabled when booking status is ACCEPTED (current: {booking.backendStatus}).
+            </div>
+          ) : null}
 
           {statusError ? (
             <div
@@ -267,88 +357,37 @@ export function PaymentMethodScreen({ bookingId }: { bookingId: string }) {
               role="alert"
             >
               <strong style={{ display: 'block', marginBottom: '2px' }}>
-                {isPendingState ? 'Payment Pending' : 'Payment Failed'}
+                {isPendingState ? 'Payment Pending Verification' : 'Payment Notice'}
               </strong>
               <span>{statusError}</span>
             </div>
           ) : null}
 
-          {/* Select Payment Method */}
-          <section>
-            <h2 style={{ margin: '0 0 10px', fontSize: '1.125rem', fontWeight: 800 }}>
-              Select Payment Method
-            </h2>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              {methods.map((method) => {
-                const Icon = method.icon;
-                const active = selectedMethod === method.id;
-                return (
-                  <button
-                    key={method.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedMethod(method.id);
-                      setStatusError(null);
-                    }}
-                    aria-pressed={active}
-                    style={{
-                      width: '100%',
-                      textAlign: 'left',
-                      padding: '14px 16px',
-                      borderRadius: '16px',
-                      border: active
-                        ? '2px solid #4035f5'
-                        : '1px solid #e6e8f6',
-                      backgroundColor: '#ffffff',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: '12px',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                      <span
-                        style={{
-                          width: '20px',
-                          height: '20px',
-                          borderRadius: '999px',
-                          border: active
-                            ? '6px solid #4035f5'
-                            : '2px solid #cbd5e1',
-                          backgroundColor: '#ffffff',
-                          flexShrink: 0,
-                        }}
-                        aria-hidden="true"
-                      />
-                      <span
-                        style={{
-                          width: '36px',
-                          height: '36px',
-                          borderRadius: '10px',
-                          backgroundColor: '#f2f3ff',
-                          color: method.iconColor,
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          flexShrink: 0,
-                        }}
-                      >
-                        <Icon size={18} aria-hidden="true" />
-                      </span>
-                      <div>
-                        <strong style={{ display: 'block', color: '#11152f' }}>
-                          {method.title}
-                        </strong>
-                        <span style={{ fontSize: '0.8125rem', color: '#777b9b' }}>
-                          {method.subtitle}
-                        </span>
-                      </div>
-                    </div>
-                    <ChevronRight size={16} color="#777b9b" aria-hidden="true" />
-                  </button>
-                );
-              })}
+          <section className={commonStyles.card}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+              <span
+                style={{
+                  width: '40px',
+                  height: '40px',
+                  borderRadius: '12px',
+                  backgroundColor: '#eef0ff',
+                  color: '#4035f5',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <CreditCard size={20} aria-hidden="true" />
+              </span>
+              <div>
+                <strong style={{ display: 'block', color: '#11152f' }}>
+                  Razorpay Sandbox / Hosted Checkout
+                </strong>
+                <span style={{ fontSize: '0.8125rem', color: '#777b9b' }}>
+                  Supports UPI, Cards, Wallets &amp; Net Banking inside Razorpay Checkout.
+                </span>
+              </div>
             </div>
           </section>
 
@@ -359,31 +398,45 @@ export function PaymentMethodScreen({ bookingId }: { bookingId: string }) {
             <ShieldCheck size={20} color="#4035f5" style={{ flexShrink: 0 }} aria-hidden="true" />
             <div>
               <strong style={{ display: 'block', fontSize: '0.875rem', color: '#11152f' }}>
-                Verified Checkout Flow
+                Backend-Authoritative Settlement
               </strong>
               <span style={{ fontSize: '0.8125rem', color: '#5d6480' }}>
-                Final amounts and payment status are verified server-side; raw card
-                numbers are never stored in browser storage.
+                Payment confirmation succeeds only after server-side Razorpay signature verification or signed webhook capture.
               </span>
             </div>
           </div>
 
           <button
             type="button"
-            disabled={processing}
-            onClick={() => void handlePay()}
+            disabled={processing || !canPayNow}
+            onClick={() => void handleStartRazorpayCheckout()}
             className={commonStyles.primaryCta}
           >
             <Lock size={16} aria-hidden="true" />
             <span>
               {processing
-                ? 'Verifying Payment...'
-                : `Pay ${formatCurrencyInr(totalAmount, 2)}`}
+                ? 'Processing Checkout...'
+                : `Pay ${formatCurrencyInr(totalAmount, 2)} via Razorpay`}
             </span>
           </button>
+
+          {activePaymentId || booking.latestPayment ? (
+            <button
+              type="button"
+              disabled={polling}
+              onClick={() => void handlePollStatus()}
+              className={commonStyles.outlineCta}
+            >
+              <RefreshCw size={15} aria-hidden="true" />
+              <span>
+                {polling
+                  ? 'Checking Payment Status...'
+                  : 'Refresh Authoritative Payment Status'}
+              </span>
+            </button>
+          ) : null}
         </PageContainer>
       </main>
     </PassengerAppShell>
   );
 }
-

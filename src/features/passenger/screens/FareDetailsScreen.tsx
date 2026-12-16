@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -29,8 +29,15 @@ export function FareDetailsScreen({ bookingId }: { bookingId: string }) {
     minStep: 'PROFILE_COMPLETED',
     requiredRole: 'PASSENGER',
   });
-  const { getBookingById } = usePassenger();
+  const { getBookingById, refreshBookingById } = usePassenger();
   const [showFormula, setShowFormula] = useState(false);
+
+  useEffect(() => {
+    if (!guard.authorized) return;
+    const controller = new AbortController();
+    void refreshBookingById(bookingId, controller.signal);
+    return () => controller.abort();
+  }, [guard.authorized, bookingId, refreshBookingById]);
 
   if (!guard.authorized) {
     return <AuthRouteGate guard={guard} targetName="Fare Details" />;
@@ -110,7 +117,11 @@ export function FareDetailsScreen({ bookingId }: { bookingId: string }) {
                   <p style={{ margin: '2px 0 0', fontSize: '0.84375rem', color: '#777b9b' }}>
                     {booking.driverName} •{' '}
                     <Star size={12} fill="#f59e0b" color="#f59e0b" style={{ verticalAlign: 'middle' }} />{' '}
-                    {booking.driverRating.toFixed(1)} ({booking.reviewCount})
+                    {booking.driverRating !== null
+                      ? `${booking.driverRating.toFixed(1)} (${booking.reviewCount})`
+                      : booking.providerType === 'AGENCY'
+                        ? 'Agency Driver'
+                        : 'Individual Driver'}
                   </p>
                 </div>
               </div>
@@ -205,7 +216,7 @@ export function FareDetailsScreen({ bookingId }: { bookingId: string }) {
                 className={commonStyles.feedbackBannerInfo}
                 style={{ marginBottom: '12px' }}
               >
-                {fare.formulaNote} (Source: {fare.authoritativeSource})
+                Fare totals are computed authoritatively on the ISHAARA backend from per-seat fare, seats requested, and platform service fees.
               </div>
             ) : null}
 
@@ -289,14 +300,18 @@ export function FareDetailsScreen({ bookingId }: { bookingId: string }) {
               <span>View Payment Receipt</span>
               <ArrowRight size={18} aria-hidden="true" />
             </Link>
-          ) : (
+          ) : booking.backendStatus === 'ACCEPTED' ? (
             <Link
               href={APP_ROUTES.passenger.payment(booking.id)}
               className={commonStyles.primaryCta}
             >
-              <span>Proceed to Payment</span>
+              <span>Proceed to Razorpay Checkout</span>
               <ArrowRight size={18} aria-hidden="true" />
             </Link>
+          ) : (
+            <div className={commonStyles.feedbackBannerInfo}>
+              Payment unlocks once the driver accepts your request (current status: {booking.backendStatus}).
+            </div>
           )}
         </PageContainer>
       </main>

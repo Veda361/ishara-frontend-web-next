@@ -7,14 +7,15 @@ import {
   ArrowRight,
   Check,
   Clock,
+  MessageSquare,
   Navigation,
-  Phone,
   Route,
   ShieldAlert,
   Star,
   Wallet,
 } from 'lucide-react';
 import { APP_ROUTES } from '@/config/routes';
+import type { LiveJourneyLocation } from '../hooks/usePassengerRealtime';
 import { formatCurrencyInr } from '../services/passengerService';
 import type { PassengerBooking, PassengerBookingStatus } from '../types';
 import commonStyles from './PassengerCommon.module.css';
@@ -120,29 +121,32 @@ export function RideProgressTimeline({
 interface MyRideCardProps {
   booking: PassengerBooking;
   tab: 'UPCOMING' | 'ONGOING' | 'PAST';
+  liveLocation?: LiveJourneyLocation | null;
+  chatActive?: boolean;
   onRequestCancel: (booking: PassengerBooking) => void;
-  onContactDriver: (booking: PassengerBooking) => void;
+  onToggleChat: (booking: PassengerBooking) => void;
   onOpenSafety: (booking: PassengerBooking) => void;
-  onAdvanceDemoStatus: (
-    bookingId: string,
-    status: PassengerBookingStatus,
-  ) => void;
 }
 
 export function MyRideCard({
   booking,
   tab,
+  liveLocation,
+  chatActive = false,
   onRequestCancel,
-  onContactDriver,
+  onToggleChat,
   onOpenSafety,
-  onAdvanceDemoStatus,
 }: MyRideCardProps) {
-  const isPending = booking.status === 'REQUEST_SENT';
-  const isCompleted = booking.status === 'COMPLETED';
+  const isPending = booking.backendStatus === 'PENDING';
+  const isCompleted = booking.backendStatus === 'COMPLETED';
   const canPay =
     tab !== 'PAST' &&
-    booking.paymentStatus !== 'PAID' &&
-    booking.status !== 'CANCELLED';
+    booking.backendStatus === 'ACCEPTED' &&
+    booking.paymentStatus !== 'PAID';
+  const canChat =
+    tab !== 'PAST' &&
+    (booking.backendStatus === 'ACCEPTED' ||
+      booking.backendStatus === 'CONFIRMED');
 
   return (
     <article className={commonStyles.card}>
@@ -179,7 +183,11 @@ export function MyRideCard({
                 color="#f59e0b"
                 style={{ verticalAlign: 'middle' }}
               />{' '}
-              {booking.driverRating.toFixed(1)} ({booking.reviewCount})
+              {booking.driverRating !== null
+                ? `${booking.driverRating.toFixed(1)} (${booking.reviewCount})`
+                : booking.providerType === 'AGENCY'
+                  ? 'Agency Ride'
+                  : 'Individual Ride'}
             </p>
           </div>
         </div>
@@ -250,6 +258,48 @@ export function MyRideCard({
         />
       )}
 
+      {liveLocation && tab !== 'PAST' ? (
+        <div
+          style={{
+            marginTop: '12px',
+            padding: '10px 12px',
+            borderRadius: '12px',
+            backgroundColor: '#eef8f2',
+            border: '1px solid #b5ebd0',
+            fontSize: '0.8125rem',
+            color: '#0d7a43',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '8px',
+            flexWrap: 'wrap',
+          }}
+        >
+          <div>
+            <strong>Live Driver Telemetry</strong>
+            <span style={{ display: 'block', color: '#166534' }}>
+              Lat {liveLocation.latitude.toFixed(4)}, Lng{' '}
+              {liveLocation.longitude.toFixed(4)}
+              {typeof liveLocation.speedKmh === 'number'
+                ? ` · ${Math.round(liveLocation.speedKmh)} km/h`
+                : ''}
+            </span>
+          </div>
+          {liveLocation.approximateEta ? (
+            <span style={{ fontWeight: 800 }}>
+              Approx ETA:{' '}
+              {Math.max(
+                1,
+                Math.round(
+                  liveLocation.approximateEta.estimatedDurationSeconds / 60,
+                ),
+              )}{' '}
+              min (est.)
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+
       {/* Action Buttons by Exact Booking State */}
       <div
         style={{
@@ -259,24 +309,27 @@ export function MyRideCard({
           gap: '10px',
         }}
       >
-        {isPending ? (
+        {tab !== 'PAST' &&
+        (booking.backendStatus === 'PENDING' ||
+          booking.backendStatus === 'ACCEPTED' ||
+          booking.backendStatus === 'CONFIRMED') ? (
           <button
             type="button"
             onClick={() => onRequestCancel(booking)}
             className={commonStyles.dangerOutlineCta}
           >
-            Cancel Request
+            Cancel Booking
           </button>
         ) : null}
 
-        {!isPending && tab !== 'PAST' ? (
+        {canChat ? (
           <button
             type="button"
-            onClick={() => onContactDriver(booking)}
+            onClick={() => onToggleChat(booking)}
             className={commonStyles.outlineCta}
           >
-            <Phone size={15} aria-hidden="true" />
-            <span>Contact Driver</span>
+            <MessageSquare size={15} aria-hidden="true" />
+            <span>{chatActive ? 'Close Chat' : 'Chat Driver'}</span>
           </button>
         ) : null}
 
@@ -312,46 +365,6 @@ export function MyRideCard({
           </button>
         ) : null}
 
-        {isPending ? (
-          <button
-            type="button"
-            onClick={() => onAdvanceDemoStatus(booking.id, 'DRIVER_ACCEPTED')}
-            className={commonStyles.outlineCta}
-          >
-            Simulate Accept
-          </button>
-        ) : null}
-
-        {booking.status === 'DRIVER_ACCEPTED' ? (
-          <button
-            type="button"
-            onClick={() => onAdvanceDemoStatus(booking.id, 'DRIVER_ARRIVING')}
-            className={commonStyles.outlineCta}
-          >
-            Simulate Arriving
-          </button>
-        ) : null}
-
-        {booking.status === 'DRIVER_ARRIVING' ? (
-          <button
-            type="button"
-            onClick={() => onAdvanceDemoStatus(booking.id, 'IN_PROGRESS')}
-            className={commonStyles.outlineCta}
-          >
-            Start Demo Trip
-          </button>
-        ) : null}
-
-        {booking.status === 'IN_PROGRESS' ? (
-          <button
-            type="button"
-            onClick={() => onAdvanceDemoStatus(booking.id, 'COMPLETED')}
-            className={commonStyles.outlineCta}
-          >
-            Mark Completed (Demo)
-          </button>
-        ) : null}
-
         {isCompleted && !booking.reviewSubmitted ? (
           <Link
             href={APP_ROUTES.passenger.review(booking.id)}
@@ -364,7 +377,7 @@ export function MyRideCard({
 
         <Link
           href={
-            booking.status === 'REQUEST_SENT'
+            booking.backendStatus === 'PENDING' || booking.backendStatus === 'ACCEPTED'
               ? APP_ROUTES.passenger.requestStatus(booking.requestId)
               : booking.paymentStatus === 'PAID'
                 ? APP_ROUTES.passenger.paymentSuccess(booking.id)

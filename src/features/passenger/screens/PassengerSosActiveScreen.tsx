@@ -4,14 +4,15 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
+  AlertTriangle,
   ArrowLeft,
-  Bus,
   Calendar,
   Check,
   Clock,
   Headphones,
   MapPin,
-  PhoneOff,
+  PhoneCall,
+  RefreshCw,
   Shield,
   ShieldAlert,
   ShieldCheck,
@@ -29,9 +30,13 @@ import {
   SOSStatusTimeline,
 } from '../components/SafetyComponents';
 import { usePassenger } from '../hooks/usePassenger';
+import type { SosIncidentType } from '../types';
 
-function formatElapsedMmSs(startedAtMs: number, nowMs: number): string {
-  const secs = Math.max(0, Math.floor((nowMs - startedAtMs) / 1000));
+function formatElapsedMmSs(startedAtIso: string, nowMs: number): string {
+  const startMs = new Date(startedAtIso).getTime();
+  const secs = Number.isNaN(startMs)
+    ? 0
+    : Math.max(0, Math.floor((nowMs - startMs) / 1000));
   const m = String(Math.floor(secs / 60)).padStart(2, '0');
   const s = String(secs % 60).padStart(2, '0');
   return `${m}:${s}`;
@@ -43,12 +48,32 @@ export function PassengerSosActiveScreen() {
     minStep: 'PROFILE_COMPLETED',
     requiredRole: 'PASSENGER',
   });
-  const { sosSession, resolvedSosSummary, endSos } = usePassenger();
+  const {
+    bookings,
+    sosSession,
+    resolvedSosSummary,
+    triggerSos,
+    escalateSos,
+    refreshSos,
+  } = usePassenger();
 
   const [nowMs, setNowMs] = useState(Date.now());
   const [liveTrackingActive, setLiveTrackingActive] = useState(true);
   const [mapNotice, setMapNotice] = useState<string | null>(null);
-  const [showEndConfirm, setShowEndConfirm] = useState(false);
+  const [escalating, setEscalating] = useState(false);
+  const [triggerBusy, setTriggerBusy] = useState(false);
+  const [triggerError, setTriggerError] = useState<string | null>(null);
+  const [incidentType, setIncidentType] =
+    useState<SosIncidentType>('SECURITY_THREAT');
+  const [description, setDescription] = useState('');
+  const [showEscalateConfirm, setShowEscalateConfirm] = useState(false);
+
+  useEffect(() => {
+    if (!guard.authorized) return;
+    const controller = new AbortController();
+    void refreshSos(controller.signal);
+    return () => controller.abort();
+  }, [guard.authorized, refreshSos]);
 
   useEffect(() => {
     if (!sosSession?.active) return;
@@ -59,11 +84,65 @@ export function PassengerSosActiveScreen() {
   }, [sosSession?.active]);
 
   if (!guard.authorized) {
-    return <AuthRouteGate guard={guard} targetName="SOS Active" />;
+    return <AuthRouteGate guard={guard} targetName="SOS Safety" />;
   }
 
-  // Final SOS Resolved Screen (matching attached reference screenshot)
-  if (!sosSession?.active && resolvedSosSummary) {
+  const eligibleBooking = bookings.find(
+    (b) => b.backendStatus === 'ACCEPTED' || b.backendStatus === 'CONFIRMED',
+  );
+
+  const handleManualSosTrigger = () => {
+    if (triggerBusy) return;
+    setTriggerBusy(true);
+    setTriggerError(null);
+
+    const submitWithCoords = async (
+      coordinates?: { latitude: number; longitude: number; accuracyMeters?: number },
+      locationLabel?: string,
+    ) => {
+      const res = await triggerSos({
+        bookingId: eligibleBooking?.id,
+        journeyId: eligibleBooking?.journeyId,
+        incidentType,
+        coordinates,
+        locationLabel:
+          locationLabel ?? 'Coordinates unavailable (browser permission optional)',
+        description:
+          description.trim() || 'Passenger emergency SOS triggered from web safety panel',
+      });
+      setTriggerBusy(false);
+      if (!res.ok) {
+        setTriggerError(
+          res.errorMessage ??
+            'Could not register SOS incident with server. Call 112 / 100 immediately if in danger.',
+        );
+      }
+    };
+
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      void submitWithCoords(undefined, 'Browser GPS unavailable');
+      return;
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        void submitWithCoords(
+          {
+            latitude: pos.coords.latitude,
+            longitude: pos.coords.longitude,
+            ...(pos.coords.accuracy ? { accuracyMeters: pos.coords.accuracy } : {}),
+          },
+          `Device GPS (${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)})`,
+        );
+      },
+      () => {
+        void submitWithCoords(undefined, 'GPS permission unavailable — incident sent without location');
+      },
+      { timeout: 5000 },
+    );
+  };
+
+  if (!sosSession?.active && resolvedSosSummary && !eligibleBooking) {
     return (
       <PassengerAppShell activeTab="my-rides">
         <main className={commonStyles.main}>
@@ -77,7 +156,7 @@ export function PassengerSosActiveScreen() {
               >
                 <ArrowLeft size={18} aria-hidden="true" />
               </button>
-              <h1 className={commonStyles.pageTitle}>SOS Resolved</h1>
+              <h1 className={commonStyles.pageTitle}>SOS Incident Summary</h1>
               <span style={{ width: '40px' }} aria-hidden="true" />
             </div>
 
@@ -91,209 +170,72 @@ export function PassengerSosActiveScreen() {
                 gap: '16px',
               }}
             >
-              {/* Emerald Shield Halo Badge */}
               <div
                 style={{
-                  width: '108px',
-                  height: '108px',
+                  width: '90px',
+                  height: '90px',
                   margin: '0 auto',
                   borderRadius: '999px',
-                  backgroundColor: 'rgba(22, 167, 101, 0.12)',
+                  backgroundColor: 'rgba(22, 167, 101, 0.14)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                 }}
-                aria-hidden="true"
               >
-                <span
-                  style={{
-                    width: '74px',
-                    height: '74px',
-                    borderRadius: '999px',
-                    backgroundColor: 'rgba(22, 167, 101, 0.2)',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  <ShieldCheck size={42} color="#16a765" fill="#16a765" />
-                </span>
+                <ShieldCheck size={42} color="#16a765" />
               </div>
 
               <div>
-                <h2 style={{ margin: 0, fontSize: '1.625rem', fontWeight: 800, color: '#11152f' }}>
-                  SOS Resolved
+                <h2 style={{ margin: 0, fontSize: '1.45rem', fontWeight: 800, color: '#11152f' }}>
+                  Latest SOS Status: {resolvedSosSummary.status}
                 </h2>
-                <p style={{ margin: '4px 0 0', fontSize: '0.95rem', color: '#777b9b' }}>
-                  We&apos;re glad you&apos;re safe.
+                <p style={{ margin: '4px 0 0', fontSize: '0.9rem', color: '#777b9b' }}>
+                  {resolvedSosSummary.resolutionNotes ??
+                    'Resolved by ISHAARA Trust & Safety team.'}
                 </p>
               </div>
 
-              {/* Green Notification Success Panel */}
-              <div
-                style={{
-                  padding: '12px 14px',
-                  borderRadius: '14px',
-                  backgroundColor: '#e7f8ef',
-                  border: '1px solid #b5ebd0',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '12px',
-                  textAlign: 'left',
-                }}
-              >
-                <span
-                  style={{
-                    width: '32px',
-                    height: '32px',
-                    borderRadius: '999px',
-                    backgroundColor: '#16a765',
-                    color: '#ffffff',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    flexShrink: 0,
-                  }}
-                  aria-hidden="true"
-                >
-                  <Check size={17} strokeWidth={3} />
-                </span>
-                <div>
-                  <strong style={{ display: 'block', fontSize: '0.9rem', color: '#0d7a43' }}>
-                    Your SOS has been resolved successfully.
-                  </strong>
-                  <span style={{ fontSize: '0.8rem', color: '#166534' }}>
-                    Your live location is no longer being shared.
-                  </span>
-                </div>
-              </div>
-
-              {/* Incident Summary Card */}
               <div
                 className={commonStyles.card}
                 style={{ textAlign: 'left', backgroundColor: '#fafbff' }}
               >
-                <h3 style={{ margin: '0 0 12px', fontSize: '1.05rem', fontWeight: 800 }}>
-                  Incident Summary
-                </h3>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '11px', fontSize: '0.875rem' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
-                    <span style={{ color: '#777b9b', display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-                      <Calendar size={15} aria-hidden="true" />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '0.875rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: '10px' }}>
+                    <span style={{ color: '#777b9b' }}>
+                      <Calendar size={14} style={{ verticalAlign: 'middle', marginRight: '6px' }} />
                       Triggered at
                     </span>
-                    <strong style={{ color: '#11152f' }}>
-                      {resolvedSosSummary.triggeredAtLabel}
-                    </strong>
+                    <strong>{resolvedSosSummary.triggeredAtLabel}</strong>
                   </div>
-
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
-                    <span style={{ color: '#777b9b', display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-                      <Clock size={15} aria-hidden="true" />
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: '10px' }}>
+                    <span style={{ color: '#777b9b' }}>
+                      <Clock size={14} style={{ verticalAlign: 'middle', marginRight: '6px' }} />
                       Duration
                     </span>
-                    <strong style={{ color: '#11152f' }}>
-                      {resolvedSosSummary.durationLabel}
-                    </strong>
+                    <strong>{resolvedSosSummary.durationLabel}</strong>
                   </div>
-
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
-                    <span style={{ color: '#777b9b', display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-                      <MapPin size={15} aria-hidden="true" />
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: '10px' }}>
+                    <span style={{ color: '#777b9b' }}>
+                      <MapPin size={14} style={{ verticalAlign: 'middle', marginRight: '6px' }} />
                       Location
                     </span>
-                    <strong style={{ color: '#11152f', textAlign: 'right' }}>
-                      {resolvedSosSummary.locationLabel}
-                    </strong>
+                    <strong>{resolvedSosSummary.locationLabel}</strong>
                   </div>
-
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
-                    <span style={{ color: '#777b9b', display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-                      <Shield size={15} aria-hidden="true" />
-                      Status
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: '10px' }}>
+                    <span style={{ color: '#777b9b' }}>
+                      <Users size={14} style={{ verticalAlign: 'middle', marginRight: '6px' }} />
+                      Emergency Contacts Configured
                     </span>
-                    <span className={commonStyles.pillGreen}>Resolved</span>
+                    <strong>{resolvedSosSummary.emergencyContactsCount}</strong>
                   </div>
-                </div>
-              </div>
-
-              {/* People Notified Card */}
-              <div
-                className={commonStyles.card}
-                style={{ textAlign: 'left', backgroundColor: '#fafbff' }}
-              >
-                <h3 style={{ margin: '0 0 12px', fontSize: '1.05rem', fontWeight: 800 }}>
-                  People Notified
-                </h3>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '11px', fontSize: '0.875rem' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
-                    <span style={{ color: '#777b9b', display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-                      <Users size={15} aria-hidden="true" />
-                      Emergency Contacts
-                    </span>
-                    <strong style={{ color: '#11152f' }}>
-                      {resolvedSosSummary.contactsNotifiedCount} contacts
-                    </strong>
-                  </div>
-
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
-                    <span style={{ color: '#777b9b', display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-                      <Bus size={15} aria-hidden="true" />
-                      Driver/Conductor
-                    </span>
-                    <strong style={{ color: '#11152f' }}>
-                      {resolvedSosSummary.driverName}
-                    </strong>
-                  </div>
-
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
-                    <span style={{ color: '#777b9b', display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-                      <Headphones size={15} aria-hidden="true" />
-                      Support Team
-                    </span>
-                    <strong style={{ color: '#11152f' }}>
-                      {resolvedSosSummary.supportTeamLabel}
-                    </strong>
-                  </div>
-                </div>
-              </div>
-
-              {/* Thank You Card */}
-              <div
-                className={commonStyles.softLavenderCard}
-                style={{ display: 'flex', alignItems: 'center', gap: '12px', textAlign: 'left' }}
-              >
-                <span
-                  style={{
-                    width: '36px',
-                    height: '36px',
-                    borderRadius: '999px',
-                    backgroundColor: '#e7f8ef',
-                    color: '#16a765',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    flexShrink: 0,
-                  }}
-                  aria-hidden="true"
-                >
-                  <ShieldCheck size={18} />
-                </span>
-                <div>
-                  <strong style={{ display: 'block', fontSize: '0.9rem', color: '#11152f' }}>
-                    Thank you for staying safe!
-                  </strong>
-                  <span style={{ fontSize: '0.8rem', color: '#5d6480' }}>
-                    We&apos;re always here for you, wherever you travel.
-                  </span>
                 </div>
               </div>
 
               <Link
-                href={APP_ROUTES.passenger.dashboard}
+                href={APP_ROUTES.passenger.myRides}
                 className={commonStyles.primaryCta}
               >
-                Back to Home
+                Back to My Rides
               </Link>
             </section>
           </PageContainer>
@@ -316,48 +258,116 @@ export function PassengerSosActiveScreen() {
               >
                 <ArrowLeft size={18} aria-hidden="true" />
               </button>
-              <h1 className={commonStyles.pageTitle}>SOS Safety Tracking</h1>
+              <h1 className={commonStyles.pageTitle}>SOS Emergency Safety</h1>
             </div>
 
-            <section
-              className={commonStyles.card}
-              style={{ textAlign: 'center', padding: '32px 20px' }}
-            >
-              <ShieldAlert
-                size={42}
-                color="#ef3548"
-                style={{ margin: '0 auto 10px' }}
-                aria-hidden="true"
-              />
-              <h2 style={{ margin: '0 0 6px', fontSize: '1.25rem', fontWeight: 800 }}>
-                No Active SOS Emergency
-              </h2>
-              <p style={{ margin: '0 0 18px', fontSize: '0.9rem', color: '#777b9b' }}>
-                Trigger SOS from the Travel Safety sheet on My Rides or activate
-                the prototype workflow below if you need emergency assistance.
-              </p>
-              <div
-                style={{
-                  display: 'flex',
-                  gap: '10px',
-                  justifyContent: 'center',
-                  flexWrap: 'wrap',
-                  maxWidth: '420px',
-                  margin: '0 auto',
-                }}
-              >
-                <p style={{ margin: '0 0 6px', width: '100%', fontSize: '0.85rem', color: '#5d6480' }}>
-                  For immediate real-world emergencies, call <strong>112</strong> or{' '}
-                  <strong>100</strong> directly. Live SOS backend dispatch integration arrives in
-                  Phase 7D.
-                </p>
-                <Link
-                  href={APP_ROUTES.passenger.myRides}
-                  className={commonStyles.outlineCta}
-                >
-                  Back to My Rides
-                </Link>
+            <div className={commonStyles.feedbackBannerError} role="status">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <PhoneCall size={18} aria-hidden="true" />
+                <span>
+                  Emergency Disclosure: For immediate life-threatening emergencies, call{' '}
+                  <a href="tel:112" style={{ textDecoration: 'underline', fontWeight: 800 }}>
+                    112
+                  </a>{' '}
+                  or{' '}
+                  <a href="tel:100" style={{ textDecoration: 'underline', fontWeight: 800 }}>
+                    100
+                  </a>{' '}
+                  directly. Police dispatch is NOT automated from this web app.
+                </span>
               </div>
+            </div>
+
+            <section className={commonStyles.card} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <div style={{ textAlign: 'center' }}>
+                <ShieldAlert
+                  size={40}
+                  color="#ef3548"
+                  style={{ margin: '0 auto 8px' }}
+                  aria-hidden="true"
+                />
+                <h2 style={{ margin: '0 0 4px', fontSize: '1.25rem', fontWeight: 800 }}>
+                  Trigger Safety SOS Incident
+                </h2>
+                <p style={{ margin: 0, fontSize: '0.875rem', color: '#777b9b' }}>
+                  {eligibleBooking
+                    ? `Linked to booking ${eligibleBooking.pickupName} → ${eligibleBooking.destinationName}`
+                    : 'Requires an active/recent eligible ride on ISHAARA.'}
+                </p>
+              </div>
+
+              {triggerError ? (
+                <div className={commonStyles.feedbackBannerError} role="alert">
+                  {triggerError}
+                </div>
+              ) : null}
+
+              <div>
+                <label
+                  htmlFor="sos-incident-type"
+                  style={{ display: 'block', fontSize: '0.84rem', fontWeight: 700, marginBottom: '6px' }}
+                >
+                  Incident Type
+                </label>
+                <select
+                  id="sos-incident-type"
+                  value={incidentType}
+                  onChange={(e) => setIncidentType(e.target.value as SosIncidentType)}
+                  style={{
+                    width: '100%',
+                    height: '42px',
+                    borderRadius: '12px',
+                    border: '1px solid #d5d9f2',
+                    padding: '0 12px',
+                    backgroundColor: '#ffffff',
+                  }}
+                >
+                  <option value="SECURITY_THREAT">Security Threat</option>
+                  <option value="ROUTE_DEVIATION">Unexpected Route Deviation</option>
+                  <option value="MEDICAL">Medical Emergency</option>
+                  <option value="ACCIDENT">Road Accident</option>
+                  <option value="VEHICLE_BREAKDOWN">Vehicle Breakdown</option>
+                  <option value="OTHER">Other Emergency</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="sos-notes"
+                  style={{ display: 'block', fontSize: '0.84rem', fontWeight: 700, marginBottom: '6px' }}
+                >
+                  Emergency Details (optional)
+                </label>
+                <textarea
+                  id="sos-notes"
+                  rows={2}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Share helpful details if safe to type (location permission is optional)..."
+                  style={{
+                    width: '100%',
+                    borderRadius: '12px',
+                    border: '1px solid #d5d9f2',
+                    padding: '10px 12px',
+                    fontFamily: 'inherit',
+                  }}
+                />
+              </div>
+
+              <button
+                type="button"
+                disabled={triggerBusy || !eligibleBooking}
+                onClick={handleManualSosTrigger}
+                className={commonStyles.primaryCta}
+                style={{ backgroundColor: '#ef3548' }}
+              >
+                <ShieldAlert size={17} aria-hidden="true" />
+                <span>
+                  {triggerBusy
+                    ? 'Submitting SOS Incident...'
+                    : 'Trigger Backend SOS Incident'}
+                </span>
+              </button>
             </section>
           </PageContainer>
         </main>
@@ -365,13 +375,13 @@ export function PassengerSosActiveScreen() {
     );
   }
 
-  const timerText = formatElapsedMmSs(sosSession.startedAtMs, nowMs);
+  const timerText = formatElapsedMmSs(sosSession.startedAtIso, nowMs);
 
   const handleRecenter = () => {
     setMapNotice(
       sosSession.locationSource === 'BROWSER_GPS'
-        ? `Recentered on browser GPS position: ${sosSession.locationLabel}.`
-        : 'Live GPS unavailable in current browser permission — recentered on demo route corridor.',
+        ? `Incident GPS coordinates: ${sosSession.locationLabel}`
+        : 'Incident recorded without GPS coordinates.',
     );
   };
 
@@ -389,23 +399,46 @@ export function PassengerSosActiveScreen() {
               >
                 <ArrowLeft size={18} aria-hidden="true" />
               </button>
-              <h1 className={commonStyles.pageTitle}>SOS Active</h1>
+              <h1 className={commonStyles.pageTitle}>SOS Active ({sosSession.backendStatus})</h1>
             </div>
 
-            <span
-              className={commonStyles.pillRed}
-              style={{ fontSize: '0.9rem', padding: '6px 14px' }}
-              aria-label={`Emergency elapsed time ${timerText}`}
-            >
-              ● {timerText}
-            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <button
+                type="button"
+                onClick={() => void refreshSos()}
+                className={commonStyles.backBtn}
+                aria-label="Refresh SOS incident status"
+              >
+                <RefreshCw size={15} aria-hidden="true" />
+              </button>
+              <span
+                className={commonStyles.pillRed}
+                style={{ fontSize: '0.9rem', padding: '6px 14px' }}
+                aria-label={`Emergency elapsed time ${timerText}`}
+              >
+                ● {timerText}
+              </span>
+            </div>
           </div>
 
-          {sosSession.locationSource === 'UNAVAILABLE_DEMO' ? (
-            <div className={commonStyles.feedbackBannerInfo} role="status">
-              Frontend Safety Prototype: Real GPS/dispatch SMS APIs are not yet
-              connected. In a real emergency, please call <strong>112</strong>{' '}
-              or <strong>100</strong> directly from your phone.
+          {!sosSession.externalPoliceDispatched ? (
+            <div className={commonStyles.feedbackBannerError} role="status">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <AlertTriangle size={18} aria-hidden="true" />
+                <span>
+                  ISHAARA Safety Operations has logged incident{' '}
+                  <strong>{sosSession.incidentId}</strong>. External police emergency
+                  services are NOT automatically dispatched — call{' '}
+                  <a href="tel:112" style={{ textDecoration: 'underline', fontWeight: 800 }}>
+                    112
+                  </a>{' '}
+                  or{' '}
+                  <a href="tel:100" style={{ textDecoration: 'underline', fontWeight: 800 }}>
+                    100
+                  </a>{' '}
+                  directly if in immediate danger.
+                </span>
+              </div>
             </div>
           ) : null}
 
@@ -420,46 +453,54 @@ export function PassengerSosActiveScreen() {
             liveTrackingActive={liveTrackingActive}
             onRecenter={handleRecenter}
             onToggleLiveTracking={() =>
-              setLiveTrackingActive((prev) => {
-                const next = !prev;
-                setMapNotice(
-                  next
-                    ? 'Live Tracking preview enabled.'
-                    : 'Live Tracking preview paused.',
-                );
-                return next;
-              })
+              setLiveTrackingActive((prev) => !prev)
             }
           />
 
           <section className={commonStyles.card}>
-            <h2 style={{ margin: '0 0 4px', fontSize: '1.2rem', fontWeight: 800, color: '#11152f' }}>
-              Your SOS has been triggered
-            </h2>
-            <p style={{ margin: '0 0 18px', fontSize: '0.875rem', color: '#777b9b' }}>
-              Location context: {sosSession.locationLabel}
-            </p>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginBottom: '12px' }}>
+              <div>
+                <h2 style={{ margin: '0 0 4px', fontSize: '1.15rem', fontWeight: 800, color: '#11152f' }}>
+                  Active Incident Timeline
+                </h2>
+                <p style={{ margin: 0, fontSize: '0.84rem', color: '#777b9b' }}>
+                  Location: {sosSession.locationLabel} · Escalations: {sosSession.escalationCount}
+                </p>
+              </div>
+              <span className={commonStyles.pillGreen}>
+                <Check size={12} aria-hidden="true" />
+                {sosSession.backendStatus}
+              </span>
+            </div>
 
-            <SOSStatusTimeline events={sosSession.events} />
+            <SOSStatusTimeline events={sosSession.steps} />
 
-            <div style={{ marginTop: '20px' }}>
+            <div
+              style={{
+                marginTop: '14px',
+                padding: '12px',
+                borderRadius: '12px',
+                backgroundColor: '#fafbff',
+                border: '1px solid #e6e8f6',
+                fontSize: '0.8125rem',
+                color: '#5d6480',
+              }}
+            >
+              <Headphones size={14} style={{ verticalAlign: 'middle', marginRight: '6px' }} />
+              Emergency contacts configured: <strong>{sosSession.emergencyContactsCount}</strong>{' '}
+              · Safety operators resolve and close incidents once confirmed safe.
+            </div>
+
+            <div style={{ marginTop: '16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
               <button
                 type="button"
-                onClick={() => setShowEndConfirm(true)}
+                disabled={escalating}
+                onClick={() => setShowEscalateConfirm(true)}
                 className={commonStyles.dangerOutlineCta}
-                style={{
-                  minHeight: '56px',
-                  flexDirection: 'column',
-                  gap: '2px',
-                  padding: '10px 16px',
-                }}
               >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', fontSize: '1rem', fontWeight: 800 }}>
-                  <PhoneOff size={17} aria-hidden="true" />
-                  End SOS
-                </span>
-                <span style={{ fontSize: '0.75rem', opacity: 0.9 }}>
-                  Only if you are safe
+                <Shield size={16} aria-hidden="true" />
+                <span>
+                  {escalating ? 'Escalating SOS...' : 'Escalate Priority with Safety Team'}
                 </span>
               </button>
             </div>
@@ -468,16 +509,30 @@ export function PassengerSosActiveScreen() {
       </main>
 
       <ConfirmationDialog
-        open={showEndConfirm}
-        title="End active SOS?"
-        description="Confirm only if you are safe. Ending SOS closes this emergency workflow and stops location sharing preview."
-        confirmLabel="Yes, I Am Safe — End SOS"
-        cancelLabel="Keep SOS Active"
+        open={showEscalateConfirm}
+        title="Escalate SOS incident?"
+        description="This immediately increases incident priority and alerts on-duty platform safety operators."
+        confirmLabel="Yes, Escalate Now"
+        cancelLabel="Cancel"
         tone="danger"
-        onCancel={() => setShowEndConfirm(false)}
+        busy={escalating}
+        onCancel={() => setShowEscalateConfirm(false)}
         onConfirm={() => {
-          endSos();
-          setShowEndConfirm(false);
+          if (!sosSession.incidentId || escalating) return;
+          setEscalating(true);
+          void escalateSos(
+            sosSession.incidentId,
+            'Escalated by passenger from active SOS screen',
+          )
+            .then((res) => {
+              if (!res.ok && res.errorMessage) {
+                setMapNotice(res.errorMessage);
+              }
+            })
+            .finally(() => {
+              setEscalating(false);
+              setShowEscalateConfirm(false);
+            });
         }}
       />
     </PassengerAppShell>

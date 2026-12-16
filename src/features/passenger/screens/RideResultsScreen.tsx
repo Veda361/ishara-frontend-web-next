@@ -41,7 +41,7 @@ export function RideResultsScreen() {
     minStep: 'PROFILE_COMPLETED',
     requiredRole: 'PASSENGER',
   });
-  const { searchQuery, swapSearchStops } = usePassenger();
+  const { searchQuery, swapSearchStops, cacheSearchRides } = usePassenger();
 
   const [loadState, setLoadState] = useState<
     'LOADING' | 'READY' | 'EMPTY' | 'ERROR'
@@ -77,10 +77,12 @@ export function RideResultsScreen() {
         return;
       }
 
-      setRides(res.rides);
-      setLoadState(res.rides.length === 0 ? 'EMPTY' : 'READY');
+      const readableRides = [...res.rides];
+      cacheSearchRides(readableRides);
+      setRides(readableRides);
+      setLoadState(readableRides.length === 0 ? 'EMPTY' : 'READY');
     },
-    [searchQuery],
+    [cacheSearchRides, searchQuery],
   );
 
   useEffect(() => {
@@ -324,8 +326,8 @@ export function RideResultsScreen() {
               <h2 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 800 }}>
                 {errorInfo.kind === 'NETWORK_ERROR'
                   ? 'Network Connection Issue'
-                  : errorInfo.kind === 'VALIDATION_ERROR'
-                    ? 'Invalid Search Route'
+                  : errorInfo.kind === 'ROUTING_UNAVAILABLE'
+                    ? 'Routing Service Temporarily Unavailable'
                     : 'Ride Search Service Error'}
               </h2>
               <p
@@ -475,9 +477,11 @@ export function RideResultsScreen() {
               >
                 {(
                   [
-                    ['ALL', 'All'],
-                    ['PRICE', 'Price (≤₹18)'],
-                    ['TIME', 'Time (≤8 min)'],
+                    ['ALL', 'All Rides'],
+                    ['INDIVIDUAL', 'Individual'],
+                    ['AGENCY', 'Agency'],
+                    ['PRICE', 'Under ₹50'],
+                    ['TIME', 'Soon (≤45 min)'],
                     ['NEARBY', 'Nearby (≤2 km)'],
                   ] as const
                 ).map(([chipId, label]) => {
