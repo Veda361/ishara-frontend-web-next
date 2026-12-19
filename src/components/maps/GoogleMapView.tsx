@@ -109,7 +109,12 @@ function GoogleMapCanvas({
     [fitBounds, resolvedCenter, zoom],
   );
 
-  // Initialize map instance once
+  const initialCenterRef = useRef(resolvedCenter);
+  const initialZoomRef = useRef(zoom);
+  const onMapErrorRef = useRef(onMapError);
+  onMapErrorRef.current = onMapError;
+
+  // Initialize map loader and instance strictly once per mount; coordinate changes update markers/viewport below.
   useEffect(() => {
     let cancelled = false;
     const container = containerRef.current;
@@ -120,8 +125,8 @@ function GoogleMapCanvas({
         if (cancelled || !containerRef.current) return;
         if (!mapRef.current) {
           mapRef.current = new maps.Map(containerRef.current, {
-            center: resolvedCenter,
-            zoom,
+            center: initialCenterRef.current,
+            zoom: initialZoomRef.current,
             mapTypeControl: false,
             streetViewControl: false,
             fullscreenControl: false,
@@ -143,13 +148,13 @@ function GoogleMapCanvas({
               );
         setStatus('error');
         setErrorMessage(normalized.message);
-        onMapError?.(normalized);
+        onMapErrorRef.current?.(normalized);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [onMapError, resolvedCenter, zoom]);
+  }, []);
 
   // Synchronize markers & route polyline with cleanup
   useEffect(() => {

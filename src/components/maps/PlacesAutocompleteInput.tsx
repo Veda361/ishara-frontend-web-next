@@ -7,6 +7,10 @@ import type {
   PlaceAutocompleteSuggestionDto,
 } from '@ishaara/shared-types';
 import { webApiClient } from '@/lib/api-client';
+import {
+  DESKTOP_ACCURACY_DISCLAIMER,
+  requestFreshBrowserPosition,
+} from '@/lib/location/browserGeolocation';
 
 export interface SelectedPlaceValue {
   placeId: string | null;
@@ -50,6 +54,11 @@ export function PlacesAutocompleteInput({
   const [locating, setLocating] = useState(false);
   const [suggestions, setSuggestions] = useState<PlaceAutocompleteSuggestionDto[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [pendingApproximatePlace, setPendingApproximatePlace] = useState<{
+    place: SelectedPlaceValue;
+    accuracyMeters: number;
+    isNetworkEstimated: boolean;
+  } | null>(null);
   const [activeIndex, setActiveIndex] = useState(-1);
   const sessionTokenRef = useRef<string>(
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -148,57 +157,56 @@ export function PlacesAutocompleteInput({
     }
   };
 
-  const handleUseCurrentLocation = () => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setErrorMsg('Browser geolocation is unavailable on this device.');
-      return;
-    }
-
+  const handleUseCurrentLocation = async () => {
     setLocating(true);
     setErrorMsg(null);
-    navigator.geolocation.getCurrentPosition(
-      async (position) => {
-        try {
-          const coords = {
-            latitude: position.coords.latitude,
-            longitude: position.coords.longitude,
-          };
-          const geocoded = await webApiClient.maps.reverseGeocode(coords);
-          const resolvedLabel =
-            geocoded.formattedAddress.split(',')[0]?.trim() || 'Current location';
-          setQuery(resolvedLabel);
-          setOpen(false);
-          onSelectPlace({
-            placeId: geocoded.placeId,
-            label: resolvedLabel,
-            area: geocoded.formattedAddress,
-            coordinates: {
-              latitude: geocoded.latitude,
-              longitude: geocoded.longitude,
-            },
-          });
-        } catch (err: unknown) {
-          setErrorMsg(
-            err instanceof Error
-              ? err.message
-              : 'Unable to resolve address for your current location.',
-          );
-        } finally {
-          setLocating(false);
-        }
-      },
-      (geoErr) => {
-        setLocating(false);
-        if (geoErr.code === geoErr.PERMISSION_DENIED) {
-          setErrorMsg(
-            'Location permission was denied. Enable browser location access or pick a place from search.',
-          );
-        } else {
-          setErrorMsg('Unable to obtain GPS fix. Try typing an address instead.');
-        }
-      },
-      { enableHighAccuracy: true, timeout: 10_000, maximumAge: 15_000 },
-    );
+    setPendingApproximatePlace(null);
+
+    try {
+      const fresh = await requestFreshBrowserPosition({ maximumAgeMs: 0 });
+      if (!fresh.ok) {
+        setErrorMsg(fresh.message);
+        return;
+      }
+
+      const geocoded = await webApiClient.maps.reverseGeocode(
+        fresh.position.coordinates,
+      );
+      const resolvedLabel =
+        geocoded.formattedAddress.split(',')[0]?.trim() || 'Current location';
+      const selectedPlace: SelectedPlaceValue = {
+        placeId: geocoded.placeId,
+        label: resolvedLabel,
+        area: geocoded.formattedAddress,
+        coordinates: {
+          latitude: geocoded.latitude,
+          longitude: geocoded.longitude,
+        },
+      };
+
+      if (fresh.position.isLowAccuracy) {
+        // Never silently fill a coarse IP/Wi-Fi city-level location; require explicit confirmation.
+        setPendingApproximatePlace({
+          place: selectedPlace,
+          accuracyMeters: fresh.position.accuracyMeters,
+          isNetworkEstimated: fresh.position.isNetworkEstimated,
+        });
+        setOpen(false);
+        return;
+      }
+
+      setQuery(resolvedLabel);
+      setOpen(false);
+      onSelectPlace(selectedPlace);
+    } catch (err: unknown) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Unable to resolve address for your current location.',
+      );
+    } finally {
+      setLocating(false);
+    }
   };
 
   const filteredPresets =
@@ -310,7 +318,7 @@ export function PlacesAutocompleteInput({
           <button
             type="button"
             disabled={disabled || locating}
-            onClick={handleUseCurrentLocation}
+            onClick={() => void handleUseCurrentLocation()}
             style={{
               height: '42px',
               padding: '0 12px',
@@ -346,6 +354,74 @@ export function PlacesAutocompleteInput({
         >
           {errorMsg}
         </p>
+      ) : null}
+
+      {pendingApproximatePlace ? (
+        <div
+          role="alertdialog"
+          aria-label="Confirm approximate browser location"
+          style={{
+            marginTop: '8px',
+            padding: '10px 12px',
+            borderRadius: '12px',
+            border: '1px solid #fcd34d',
+            backgroundColor: '#fffbeb',
+            color: '#78350f',
+            fontSize: '0.78rem',
+            lineHeight: 1.45,
+          }}
+        >
+          <p style={{ margin: '0 0 6px', fontWeight: 700 }}>
+            Low-accuracy location detected (±
+            {Math.round(pendingApproximatePlace.accuracyMeters)} m):{' '}
+            {pendingApproximatePlace.place.area}
+          </p>
+          <p style={{ margin: '0 0 8px' }}>
+            {pendingApproximatePlace.isNetworkEstimated
+              ? DESKTOP_ACCURACY_DISCLAIMER
+              : 'Browser location accuracy exceeds 100 m and may not match your exact street.'}
+          </p>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={() => {
+                setQuery(pendingApproximatePlace.place.label);
+                onSelectPlace(pendingApproximatePlace.place);
+                setPendingApproximatePlace(null);
+              }}
+              style={{
+                border: '1px solid #d97706',
+                backgroundColor: '#ffffff',
+                color: '#92400e',
+                borderRadius: '8px',
+                padding: '4px 10px',
+                fontSize: '0.75rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              Use approximate location anyway
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPendingApproximatePlace(null);
+              }}
+              style={{
+                border: '1px solid #cbd5e1',
+                backgroundColor: '#ffffff',
+                color: '#334155',
+                borderRadius: '8px',
+                padding: '4px 10px',
+                fontSize: '0.75rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              Discard &amp; search manually
+            </button>
+          </div>
+        </div>
       ) : null}
 
       {open && (suggestions.length > 0 || filteredPresets.length > 0) ? (

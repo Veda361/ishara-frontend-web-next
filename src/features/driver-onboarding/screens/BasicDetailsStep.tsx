@@ -15,6 +15,7 @@ import {
 import { PrimaryButton } from '@/components/common/PrimaryButton';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
 import { APP_ROUTES } from '@/config/routes';
+import { requestFreshBrowserPosition } from '@/lib/location/browserGeolocation';
 import { normalizeIndianPhoneDigits } from '@/features/auth/schemas/authSchemas';
 import { OnboardingHeader } from '@/features/driver-onboarding/components/OnboardingHeader';
 import { OnboardingInput } from '@/features/driver-onboarding/components/OnboardingInput';
@@ -42,46 +43,33 @@ export function BasicDetailsStep() {
   const [locationMessage, setLocationMessage] = useState<string | null>(null);
   const [locating, setLocating] = useState(false);
 
-  const handleUseCurrentLocation = () => {
+  const handleUseCurrentLocation = async () => {
     setLocationMessage(null);
-
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setLocationMessage(
-        'Location services are unavailable in this browser. Please enter your address manually.',
-      );
-      return;
-    }
-
     setLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        const lat = position.coords.latitude.toFixed(4);
-        const lng = position.coords.longitude.toFixed(4);
-        setValues((prev) => ({
-          ...prev,
-          address: `Current Location (${lat}, ${lng})`,
-          usedCurrentLocation: true,
-        }));
-        setFieldErrors((prev) => ({ ...prev, address: '' }));
-        setLocationMessage(
-          'Approximate coordinates captured. You can refine your city or locality manually.',
-        );
-        setLocating(false);
-      },
-      (err) => {
-        setLocating(false);
-        if (err.code === err.PERMISSION_DENIED) {
-          setLocationMessage(
-            'Location permission was denied. You can type your address manually above.',
-          );
-        } else {
-          setLocationMessage(
-            'Unable to fetch current location. Please enter your address manually.',
-          );
-        }
-      },
-      { enableHighAccuracy: false, timeout: 6000 },
-    );
+    try {
+      const fresh = await requestFreshBrowserPosition({ maximumAgeMs: 0 });
+      if (!fresh.ok) {
+        setLocationMessage(`${fresh.message} Please enter your address manually.`);
+        return;
+      }
+
+      const lat = fresh.position.coordinates.latitude.toFixed(5);
+      const lng = fresh.position.coordinates.longitude.toFixed(5);
+      const acc = Math.round(fresh.position.accuracyMeters);
+      setValues((prev) => ({
+        ...prev,
+        address: `Current Location (${lat}, ${lng})`,
+        usedCurrentLocation: true,
+      }));
+      setFieldErrors((prev) => ({ ...prev, address: '' }));
+      setLocationMessage(
+        fresh.position.isLowAccuracy
+          ? `Approximate coordinates captured (±${acc} m — may reflect Wi-Fi/IP estimate). Please refine your street/locality manually.`
+          : `Accurate coordinates captured (±${acc} m). You can refine your locality manually.`,
+      );
+    } finally {
+      setLocating(false);
+    }
   };
 
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
@@ -256,7 +244,7 @@ export function BasicDetailsStep() {
 
             <button
               type="button"
-              onClick={handleUseCurrentLocation}
+              onClick={() => void handleUseCurrentLocation()}
               disabled={locating}
               className={styles.locationBtn}
             >

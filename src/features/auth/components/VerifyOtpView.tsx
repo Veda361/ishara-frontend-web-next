@@ -84,16 +84,24 @@ export function VerifyOtpView() {
     }
 
     markOtpVerified(res.data.verifiedPhoneNumber, res.data.serverSession);
-    if (state.postOtpRoute) {
-      router.push(state.postOtpRoute);
+    if (res.data.serverSession) {
+      if (state.postOtpRoute) {
+        router.push(state.postOtpRoute);
+        return;
+      }
+      if (res.data.serverSession.role === 'DRIVER_CONDUCTOR') {
+        router.push(APP_ROUTES.driver.restoring);
+        return;
+      }
+      if (res.data.serverSession.profileComplete) {
+        router.push(APP_ROUTES.passenger.dashboard);
+        return;
+      }
+      router.push(APP_ROUTES.passenger.setupProfile);
       return;
     }
-    if (res.data.serverSession?.profileComplete) {
-      router.push(
-        res.data.serverSession.role === 'DRIVER_CONDUCTOR'
-          ? APP_ROUTES.driver.dashboard
-          : APP_ROUTES.passenger.dashboard,
-      );
+    if (state.postOtpRoute) {
+      router.push(state.postOtpRoute);
       return;
     }
     router.push(APP_ROUTES.auth.setupProfile);

@@ -14,6 +14,7 @@ export interface RouteMapPreviewProps {
   originCoordinates?: Coordinates | null;
   destinationCoordinates?: Coordinates | null;
   driverCoordinates?: Coordinates | null;
+  driverTitle?: string;
   routePath?: readonly [number, number][];
   distanceMeters?: number | null;
   durationSeconds?: number | null;
@@ -27,6 +28,7 @@ export function RouteMapPreview({
   originCoordinates,
   destinationCoordinates,
   driverCoordinates,
+  driverTitle = 'Current Driver Location',
   routePath,
   distanceMeters,
   durationSeconds,
@@ -58,12 +60,19 @@ export function RouteMapPreview({
         id: 'driver-live',
         latitude: driverCoordinates.latitude,
         longitude: driverCoordinates.longitude,
-        title: 'Current Driver Location',
+        title: driverTitle,
         kind: 'driver',
       });
     }
     return list;
-  }, [destinationCoordinates, driverCoordinates, dropLabel, originCoordinates, pickupLabel]);
+  }, [
+    destinationCoordinates,
+    driverCoordinates,
+    driverTitle,
+    dropLabel,
+    originCoordinates,
+    pickupLabel,
+  ]);
 
   if (markers.length === 0 && (!routePath || routePath.length < 2)) {
     return (

@@ -18,7 +18,6 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { Coordinates } from '@ishaara/shared-types';
 import { AuthRouteGate } from '@/components/auth/AuthRouteGate';
 import { PageContainer } from '@/components/common/PageContainer';
 import { PrimaryButton } from '@/components/common/PrimaryButton';
@@ -26,11 +25,18 @@ import { SecondaryButton } from '@/components/common/SecondaryButton';
 import { APP_ROUTES } from '@/config/routes';
 import { useAuthGuard } from '@/features/auth/hooks/useAuthGuard';
 import { DriverAppShell } from '@/features/driver/components/DriverAppShell';
+import { webApiClient } from '@/lib/api-client';
+import { requestFreshBrowserPosition } from '@/lib/location/browserGeolocation';
 import commonStyles from '../components/DriverOpsCommon.module.css';
 import { LiveLocationPreviewMap } from '../components/LiveLocationPreviewMap';
-import { DEMO_LOCATION_PREVIEW } from '../data/mockDriverOpsData';
 import { useDriverOps } from '../hooks/useDriverOps';
-import type { SosTriggerLog, TrustedContact } from '../types';
+import type { TrustedContact } from '../types';
+import {
+  buildDriverSosTriggerPayload,
+  buildSosLocationStateFromFix,
+  createUnavailableSosLocationState,
+  type DriverSosLocationState,
+} from '../utils/sosLocation';
 import styles from './DriverSosScreen.module.css';
 
 const HOLD_DURATION_MS = 3000;
@@ -61,19 +67,17 @@ export function DriverSosScreen() {
   const holdStartRef = useRef<number | null>(null);
   const holdTimerRef = useRef<number | null>(null);
 
-  const [demoConfirmation, setDemoConfirmation] =
-    useState<SosTriggerLog | null>(null);
-  const [locationState, setLocationState] = useState<{
-    label: string;
-    source: 'BROWSER_GEO' | 'DEMO_FALLBACK';
+  const [demoConfirmation, setDemoConfirmation] = useState<{
+    id: string;
+    locationLabel: string;
     note: string;
-    coordinates?: Coordinates | null;
-  }>({
-    label: DEMO_LOCATION_PREVIEW.locationName,
-    source: 'DEMO_FALLBACK',
-    note: 'Device GPS not yet requested for this session.',
-    coordinates: null,
-  });
+    backendIncidentId?: string;
+    externalPoliceDispatched?: boolean;
+  } | null>(null);
+  const [locationState, setLocationState] = useState<DriverSosLocationState>(() =>
+    createUnavailableSosLocationState('IDLE'),
+  );
+  const [locatingGps, setLocatingGps] = useState(false);
 
   const [callConfirm, setCallConfirm] = useState<CallConfirmTarget | null>(null);
   const [showShareDialog, setShowShareDialog] = useState(false);
@@ -115,8 +119,41 @@ export function DriverSosScreen() {
 
   const completeSosHold = () => {
     cancelHold();
-    const record = logDemoSos(locationState.label, locationState.source);
-    setDemoConfirmation(record);
+    const localRecord = logDemoSos(locationState.label, locationState.source);
+    const payload = buildDriverSosTriggerPayload(locationState, 'OTHER');
+    const attachCoordinates = Boolean(payload.coordinates);
+
+    setDemoConfirmation({
+      id: localRecord.id,
+      locationLabel: locationState.label,
+      note: attachCoordinates
+        ? 'Submitting SOS incident with attached device coordinates...'
+        : 'Submitting SOS incident without GPS coordinates (precise location could not be attached)...',
+    });
+
+    void webApiClient.sos
+      .trigger(payload)
+      .then((incident) => {
+        setDemoConfirmation({
+          id: incident.id,
+          backendIncidentId: incident.id,
+          externalPoliceDispatched: false,
+          locationLabel: locationState.label,
+          note: attachCoordinates
+            ? 'SOS incident recorded on ISHAARA dispatch with device coordinates. Automated external police dispatch is NOT performed — dial 112 or 100 in emergencies.'
+            : 'SOS incident recorded on ISHAARA dispatch without precise GPS coordinates. Automated external police dispatch is NOT performed — dial 112 or 100 in emergencies.',
+        });
+      })
+      .catch(() => {
+        setDemoConfirmation({
+          id: localRecord.id,
+          externalPoliceDispatched: false,
+          locationLabel: locationState.label,
+          note: attachCoordinates
+            ? 'SOS logged locally (backend dispatch unreachable). Please dial 112 or 100 directly for immediate help.'
+            : 'SOS logged locally without precise GPS coordinates (backend dispatch unreachable). Please dial 112 or 100 directly for immediate help.',
+        });
+      });
   };
 
   const startHold = () => {
@@ -134,39 +171,29 @@ export function DriverSosScreen() {
     }, 50);
   };
 
-  const handleRequestBrowserLocation = () => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setLocationState({
-        label: DEMO_LOCATION_PREVIEW.locationName,
-        source: 'DEMO_FALLBACK',
-        note: 'Browser geolocation unavailable — showing labeled demo location.',
-      });
-      return;
-    }
+  const handleRequestBrowserLocation = async () => {
+    setLocatingGps(true);
+    try {
+      const fresh = await requestFreshBrowserPosition({ maximumAgeMs: 0 });
+      if (!fresh.ok) {
+        setLocationState(
+          createUnavailableSosLocationState(fresh.status, fresh.message),
+        );
+        return;
+      }
 
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const lat = pos.coords.latitude.toFixed(4);
-        const lng = pos.coords.longitude.toFixed(4);
-        setLocationState({
-          label: `Approx. device coordinates (${lat}, ${lng})`,
-          source: 'BROWSER_GEO',
-          note: 'Read from browser Geolocation API on this session.',
-          coordinates: {
-            latitude: pos.coords.latitude,
-            longitude: pos.coords.longitude,
-          },
-        });
-      },
-      () => {
-        setLocationState({
-          label: DEMO_LOCATION_PREVIEW.locationName,
-          source: 'DEMO_FALLBACK',
-          note: 'Location permission denied/unavailable — showing clearly labeled demo location.',
-        });
-      },
-      { timeout: 6000 },
-    );
+      let reverseGeocodedAddress: string | null = null;
+      try {
+        const rev = await webApiClient.maps.reverseGeocode(fresh.position.coordinates);
+        reverseGeocodedAddress = rev.formattedAddress || null;
+      } catch {
+        // Keep validated numeric coordinates cleanly if reverse geocode fails.
+      }
+
+      setLocationState(buildSosLocationStateFromFix(fresh.position, reverseGeocodedAddress));
+    } finally {
+      setLocatingGps(false);
+    }
   };
 
   const openAddContact = () => {
@@ -316,7 +343,7 @@ export function DriverSosScreen() {
             ) : null}
           </section>
 
-          {/* Frontend Demo SOS Confirmation */}
+          {/* SOS Incident Confirmation */}
           {demoConfirmation ? (
             <section
               className={commonStyles.restrictionBanner}
@@ -326,13 +353,15 @@ export function DriverSosScreen() {
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px' }}>
                 <div>
                   <h2 style={{ margin: 0, fontSize: '1rem', fontWeight: 800, color: '#991b1b' }}>
-                    Demo SOS Confirmation (Prototype Mode Only)
+                    {demoConfirmation.backendIncidentId
+                      ? `SOS Incident Submitted (${demoConfirmation.backendIncidentId})`
+                      : 'SOS Triggered'}
                   </h2>
                   <p style={{ margin: '4px 0 0', fontSize: '0.84375rem', color: '#7f1d1d' }}>
-                    {demoConfirmation.note} Logged for{' '}
+                    {demoConfirmation.note} Attached location:{' '}
                     <strong>{demoConfirmation.locationLabel}</strong>. If you are
-                    in a real emergency, please dial <strong>112</strong> or{' '}
-                    <strong>100</strong> directly using your device.
+                    in an emergency, dial <strong>112</strong> or{' '}
+                    <strong>100</strong> directly.
                   </p>
                 </div>
                 <button
@@ -377,10 +406,23 @@ export function DriverSosScreen() {
                   <h2 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 800 }}>
                     Your Live Location
                   </h2>
-                  <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '2px 8px', borderRadius: '999px', backgroundColor: '#eef4ff', color: '#0b46f6' }}>
+                  <span
+                    style={{
+                      fontSize: '0.72rem',
+                      fontWeight: 700,
+                      padding: '2px 8px',
+                      borderRadius: '999px',
+                      backgroundColor:
+                        locationState.source === 'BROWSER_GEO' ? '#eef4ff' : '#fef2f2',
+                      color:
+                        locationState.source === 'BROWSER_GEO' ? '#0b46f6' : '#991b1b',
+                    }}
+                  >
                     {locationState.source === 'BROWSER_GEO'
-                      ? 'Browser GPS'
-                      : 'Demo Location'}
+                      ? locationState.status === 'ACTIVE_ACCURATE'
+                        ? 'Browser GPS (Accurate)'
+                        : 'Browser Location (Approximate)'
+                      : 'Location Unavailable'}
                   </span>
                 </div>
                 <p style={{ margin: '4px 0 0', fontSize: '0.875rem', fontWeight: 600, color: 'var(--color-ink-secondary)' }}>
@@ -391,7 +433,8 @@ export function DriverSosScreen() {
                 </p>
                 <button
                   type="button"
-                  onClick={handleRequestBrowserLocation}
+                  disabled={locatingGps}
+                  onClick={() => void handleRequestBrowserLocation()}
                   style={{
                     border: 0,
                     background: 'transparent',
@@ -402,7 +445,9 @@ export function DriverSosScreen() {
                     cursor: 'pointer',
                   }}
                 >
-                  Check device location permission →
+                  {locatingGps
+                    ? 'Requesting fresh device location...'
+                    : 'Request fresh device location →'}
                 </button>
               </div>
             </div>

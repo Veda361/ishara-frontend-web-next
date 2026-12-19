@@ -1,14 +1,12 @@
 import type { Metadata } from 'next';
 import { AccountSelection } from '@/components/auth/AccountSelection';
-import { MOCK_LINKED_ACCOUNTS } from '@/features/authentication/data/mockAccounts';
 
 export const metadata: Metadata = {
-  title: 'Select Your Account',
+  title: 'Select Portal or Resume Session',
   description:
-    'Choose a Google-linked Passenger or Driver/Conductor account to continue in ISHAARA.',
+    'Resume your verified ISHAARA session or choose Passenger or Driver/Conductor sign-in.',
 };
 
 export default function SelectAccountPage() {
-  return <AccountSelection initialAccounts={MOCK_LINKED_ACCOUNTS} />;
+  return <AccountSelection />;
 }
-

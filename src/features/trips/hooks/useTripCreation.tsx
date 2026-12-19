@@ -17,6 +17,7 @@ import type {
   TripSourceMode,
   TripStatus,
 } from '@/features/trips/types';
+import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
 import { useDriverOnboarding } from '@/features/driver-onboarding/hooks/useDriverOnboarding';
 
 interface PersistedTripsState {
@@ -65,16 +66,31 @@ function createInitialPersistedState(): PersistedTripsState {
   };
 }
 
+function getScopedTripsKey(userId: string | null): string | null {
+  return userId ? `${TRIPS_STORAGE_KEY}.${userId}` : null;
+}
+
 export function TripsProvider({ children }: { children: React.ReactNode }) {
+  const { user, sessionStatus } = useAuthSession();
   const { data: driverData } = useDriverOnboarding();
+  const activeUserId =
+    sessionStatus === 'authenticated' ? (user?.id ?? null) : null;
+  const scopedStorageKey = getScopedTripsKey(activeUserId);
   const [state, setState] = useState<PersistedTripsState>(
     createInitialPersistedState,
   );
   const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
+    setHydrated(false);
     try {
-      const raw = window.sessionStorage.getItem(TRIPS_STORAGE_KEY);
+      // Remove legacy unscoped cache so switching accounts never leaks trip drafts.
+      window.sessionStorage.removeItem(TRIPS_STORAGE_KEY);
+      if (!scopedStorageKey) {
+        setState(createInitialPersistedState());
+        return;
+      }
+      const raw = window.sessionStorage.getItem(scopedStorageKey);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<PersistedTripsState>;
         if (parsed && typeof parsed === 'object') {
@@ -85,28 +101,32 @@ export function TripsProvider({ children }: { children: React.ReactNode }) {
             draft: { ...base.draft, ...parsed.draft },
             trips: Array.isArray(parsed.trips) ? parsed.trips : [],
           });
+          return;
         }
       }
+      setState(createInitialPersistedState());
     } catch {
       // Ignore storage errors
     } finally {
       setHydrated(true);
     }
-  }, []);
+  }, [scopedStorageKey]);
 
   const persist = useCallback(
     (updater: (prev: PersistedTripsState) => PersistedTripsState) => {
       setState((prev) => {
         const next = updater(prev);
-        try {
-          window.sessionStorage.setItem(TRIPS_STORAGE_KEY, JSON.stringify(next));
-        } catch {
-          // Ignore quota errors
+        if (scopedStorageKey) {
+          try {
+            window.sessionStorage.setItem(scopedStorageKey, JSON.stringify(next));
+          } catch {
+            // Ignore quota errors
+          }
         }
         return next;
       });
     },
-    [],
+    [scopedStorageKey],
   );
 
   const setVoiceDetectedDraft = useCallback(

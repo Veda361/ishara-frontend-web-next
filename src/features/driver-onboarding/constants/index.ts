@@ -78,9 +78,9 @@ export const DOCUMENT_REQUIREMENTS: Record<
     maxSizeBytes: 5 * 1024 * 1024,
   },
   IDENTITY_DOC: {
-    title: 'Identity Verification Document (Optional)',
-    description: 'Government ID if requested for campus gate access (JPG, PNG, PDF · max 5 MB)',
-    required: false,
+    title: 'Identity Verification Document',
+    description: 'Government photo ID such as Aadhaar, PAN, Passport, or Voter ID (JPG, PNG, PDF · max 5 MB)',
+    required: true,
     accept: '.jpg,.jpeg,.png,.pdf',
     allowedMimeTypes: ['image/jpeg', 'image/png', 'application/pdf'],
     maxSizeBytes: 5 * 1024 * 1024,

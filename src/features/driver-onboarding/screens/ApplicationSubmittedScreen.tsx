@@ -41,17 +41,23 @@ export function ApplicationSubmittedScreen() {
     );
   }
 
-  if (data.applicationStatus === 'DRAFT') {
+  const hasPersistedSubmission =
+    data.applicationStatus !== 'DRAFT' &&
+    (Boolean(data.serverVerification?.activeCaseId) ||
+      data.applicationStatus === 'APPROVED');
+
+  if (!hasPersistedSubmission) {
     return (
       <OnboardingShell maxWidth="sm">
         <div className={styles.heroBanner}>
           <h1 className={styles.heading}>Application Not Submitted Yet</h1>
           <p className={styles.subtitle}>
-            Complete and submit your onboarding details before viewing submission
-            confirmation.
+            {data.serverDriverProfile?.onboardingStatus === 'PROFILE_COMPLETED'
+              ? 'Profile completed. Please upload and submit your required documents to start verification.'
+              : 'Complete and submit your onboarding details and documents before viewing submission confirmation.'}
           </p>
           <PrimaryButton href={APP_ROUTES.driver.onboarding} variant="driver" size="lg">
-            Resume Onboarding
+            Upload &amp; Submit Documents
           </PrimaryButton>
         </div>
       </OnboardingShell>

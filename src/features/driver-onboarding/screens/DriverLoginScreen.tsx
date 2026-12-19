@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -55,8 +55,16 @@ export interface DriverLoginScreenProps {
 export function DriverLoginScreen({ nextPath }: DriverLoginScreenProps = {}) {
   const router = useRouter();
   const safeNext = sanitizeInternalNextPath(nextPath);
-  const { setIntendedRole, beginOtpChallenge, completeDirectDriverAuth } =
-    useAuthSession();
+  const {
+    hydrated,
+    sessionStatus,
+    user,
+    driverProfile,
+    setIntendedRole,
+    beginOtpChallenge,
+    completeDirectDriverAuth,
+    resetSession,
+  } = useAuthSession();
 
   const [activeTab, setActiveTab] = useState<LoginTab>('mobile');
   const [countryCode, setCountryCode] = useState<string>(COUNTRY_CODES[0].code);
@@ -68,6 +76,14 @@ export function DriverLoginScreen({ nextPath }: DriverLoginScreenProps = {}) {
   const [submitting, setSubmitting] = useState<'google' | 'mobile' | 'email' | null>(
     null,
   );
+
+  // Restore already-authenticated driver sessions cleanly instead of showing login again.
+  useEffect(() => {
+    if (!hydrated || sessionStatus !== 'authenticated' || !user) return;
+    if (user.globalRole === 'INDIVIDUAL_DRIVER' || Boolean(driverProfile)) {
+      router.replace(safeNext ?? APP_ROUTES.driver.restoring);
+    }
+  }, [driverProfile, hydrated, router, safeNext, sessionStatus, user]);
 
   const isBusy = submitting !== null;
 
@@ -143,26 +159,18 @@ export function DriverLoginScreen({ nextPath }: DriverLoginScreenProps = {}) {
       return;
     }
 
-    // Email authentication path
+    // Email-registered driver accounts authenticate via Google OAuth account chooser.
     const emailCheck = validateEmailInput(email);
     if (!emailCheck.success || !emailCheck.data) {
       setFieldError(emailCheck.fieldErrors.email ?? 'Enter a valid email address.');
       return;
     }
 
-    setSubmitting('email');
-    const res = await authService.startEmailSignIn(emailCheck.data.email);
-    if (!res.ok || !res.data) {
-      setFormError(res.error ?? 'Email sign-in failed. Please try again.');
-      setSubmitting(null);
-      return;
-    }
-
-    completeDirectDriverAuth({
-      authMethod: 'EMAIL_MOCK',
-      email: res.data.email,
-    });
-    router.push(APP_ROUTES.driver.restoring);
+    setInfoNotice(
+      `Select "${emailCheck.data.email}" in the Google account picker to restore your Driver account.`,
+    );
+    await handleGoogleSignIn();
+    return;
   };
 
   return (
@@ -206,6 +214,30 @@ export function DriverLoginScreen({ nextPath }: DriverLoginScreenProps = {}) {
 
           <section className={styles.formPanel} aria-label="Driver sign-in options">
             <ErrorMessage message={formError} />
+
+            {hydrated && sessionStatus === 'authenticated' && user && !driverProfile ? (
+              <div className={styles.infoBanner} role="status">
+                <span>
+                  Currently signed in as Student/Passenger (<strong>{user.email}</strong>).{' '}
+                  Sign out before signing in with your separate Driver Google email so accounts stay separate.{' '}
+                </span>
+                <button
+                  type="button"
+                  onClick={resetSession}
+                  style={{
+                    border: 0,
+                    background: 'transparent',
+                    padding: 0,
+                    color: '#0b46f6',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    textDecoration: 'underline',
+                  }}
+                >
+                  Sign Out
+                </button>
+              </div>
+            ) : null}
 
             {infoNotice ? (
               <div className={styles.infoBanner} role="status">

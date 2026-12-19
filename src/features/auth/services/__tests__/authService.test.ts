@@ -1,7 +1,9 @@
 import { IshaaraApiError } from '@ishaara/api-client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { APP_CONFIG } from '@/config/app';
+import { APP_ROUTES } from '@/config/routes';
 import { betterAuthService } from '../authService';
+import { resolveUserRouteDecision } from '../../utils/routeDecision';
 import { webApiClient } from '@/lib/api-client';
 
 describe('ishara-web-next Better Auth foundation & security', () => {
@@ -112,6 +114,47 @@ describe('ishara-web-next Better Auth foundation & security', () => {
     expect(authenticated.snapshot?.driverProfile).toBeNull();
     expect(authenticated.snapshot?.passengerProfile?.isProfileCompleted).toBe(true);
     expect(authenticated.snapshot?.profileComplete).toBe(true);
+
+    // Completed Student routes cleanly to PASSENGER dashboard on reload without re-onboarding
+    const studentRoute = resolveUserRouteDecision({
+      sessionStatus: 'authenticated',
+      user: authenticated.snapshot!.user,
+      passengerProfile: authenticated.snapshot!.passengerProfile,
+      driverProfile: null,
+      targetPortal: 'PASSENGER',
+    });
+    expect(studentRoute.redirectTo).toBe(APP_ROUTES.passenger.dashboard);
+
+    // Approved Individual Driver routes cleanly to DRIVER dashboard without re-onboarding
+    const approvedDriverRoute = resolveUserRouteDecision({
+      sessionStatus: 'authenticated',
+      user: {
+        ...authenticated.snapshot!.user,
+        id: 'u-drv',
+        globalRole: 'INDIVIDUAL_DRIVER',
+      },
+      passengerProfile: null,
+      driverProfile: {
+        id: 'dp-1',
+        userId: 'u-drv',
+        driverCategory: 'INDIVIDUAL',
+        licenceReference: 'DL-123',
+        licenceExpiresAt: null,
+        profilePhotoObjectKey: null,
+        verificationStatus: 'VERIFIED',
+        isPlatformApproved: true,
+        workflowStatus: 'APPROVED',
+        onboardingStatus: 'APPROVED',
+        isAvailable: true,
+        rejectionReason: null,
+        approvedAt: '2026-12-18T12:00:00.000Z',
+        agencyAssociations: [],
+        createdAt: '2026-12-18T00:00:00.000Z',
+        updatedAt: '2026-12-18T12:00:00.000Z',
+      },
+      targetPortal: 'DRIVER',
+    });
+    expect(approvedDriverRoute.redirectTo).toBe(APP_ROUTES.driver.dashboard);
   });
 });
 

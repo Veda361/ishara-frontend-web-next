@@ -4,6 +4,7 @@ import { useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  ExternalLink,
   FileText,
   RefreshCw,
   Trash2,
@@ -45,6 +46,26 @@ export function DocumentUploader({
   const [localError, setLocalError] = useState<string | null>(null);
   const [progress, setProgress] = useState<number>(0);
   const [uploading, setUploading] = useState(false);
+  const [openingFile, setOpeningFile] = useState(false);
+
+  const handleViewDocument = async () => {
+    if (!value?.storageObjectId || openingFile) return;
+    setLocalError(null);
+    setOpeningFile(true);
+    const res = await driverOnboardingService.getDocumentDownloadUrl(
+      value.storageObjectId,
+    );
+    setOpeningFile(false);
+    if (!res.ok || !res.data) {
+      setLocalError(
+        res.error ?? 'Unable to generate secure download link for this document.',
+      );
+      return;
+    }
+    if (typeof window !== 'undefined') {
+      window.open(res.data.downloadUrl, '_blank', 'noopener,noreferrer');
+    }
+  };
 
   const handleFileSelect = async (
     event: React.ChangeEvent<HTMLInputElement>,
@@ -121,7 +142,7 @@ export function DocumentUploader({
         {uploading ? (
           <div className={styles.progressBox} role="status" aria-live="polite">
             <div className={styles.progressLabelRow}>
-              <span>Uploading via mock document adapter...</span>
+              <span>Uploading to secure document storage...</span>
               <span>{progress}%</span>
             </div>
             <div className={styles.progressTrack}>
@@ -150,20 +171,37 @@ export function DocumentUploader({
               <p className={styles.fileName}>{value.fileName}</p>
               <p className={styles.fileSub}>
                 {formatFileSize(value.fileSizeBytes)} ·{' '}
-                {value.needsReattach ? (
+                {value.uploadState === 'ERROR' ? (
+                  <span className={styles.reattachTag}>
+                    {value.errorMessage ?? 'Action required — please upload a new file'}
+                  </span>
+                ) : value.needsReattach ? (
                   <span className={styles.reattachTag}>
                     Re-attach file required after reload (not stored in localStorage)
                   </span>
                 ) : (
                   <span className={styles.readyTag}>
                     <CheckCircle2 size={13} aria-hidden="true" />
-                    <span>Ready (Mock session preview)</span>
+                    <span>{value.alreadySubmitted ? 'Submitted on server' : 'Uploaded & verified'}</span>
                   </span>
                 )}
               </p>
             </div>
 
             <div className={styles.fileActions}>
+              {value.storageObjectId ? (
+                <button
+                  type="button"
+                  onClick={() => void handleViewDocument()}
+                  disabled={openingFile}
+                  className={styles.iconBtn}
+                  title="View uploaded file via fresh presigned link"
+                  aria-label={`View ${meta.title}`}
+                >
+                  <ExternalLink size={15} aria-hidden="true" />
+                  <span>{openingFile ? 'Opening...' : 'View'}</span>
+                </button>
+              ) : null}
               <button
                 type="button"
                 onClick={() => inputRef.current?.click()}

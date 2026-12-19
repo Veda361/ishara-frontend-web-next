@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import {
@@ -33,7 +33,31 @@ import styles from './SetupProfileView.module.css';
 export function SetupProfileView() {
   const router = useRouter();
   const guard = useAuthGuard({ minStep: 'OTP_VERIFIED' });
-  const { state, passengerProfile, setIntendedRole, saveCompletedProfile } = useAuthSession();
+  const {
+    state,
+    hydrated,
+    sessionStatus,
+    user,
+    passengerProfile,
+    driverProfile,
+    setIntendedRole,
+    saveCompletedProfile,
+  } = useAuthSession();
+
+  const existingDestination =
+    hydrated && sessionStatus === 'authenticated'
+      ? driverProfile || user?.globalRole === 'INDIVIDUAL_DRIVER'
+        ? APP_ROUTES.driver.restoring
+        : passengerProfile?.isProfileCompleted
+          ? APP_ROUTES.passenger.dashboard
+          : null
+      : null;
+
+  useEffect(() => {
+    if (existingDestination) {
+      router.replace(existingDestination);
+    }
+  }, [existingDestination, router]);
 
   const verifiedPhone =
     state.verifiedPhoneNumber ??
@@ -58,7 +82,14 @@ export function SetupProfileView() {
   const [formError, setFormError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  if (!guard.authorized) {
+  if (!guard.authorized || existingDestination) {
+    if (existingDestination) {
+      return (
+        <AuthLayout maxWidth="compact">
+          <LoadingState label="Restoring your existing ISHAARA profile..." />
+        </AuthLayout>
+      );
+    }
     return <AuthRouteGate guard={guard} targetName="Profile Setup" />;
   }
 
