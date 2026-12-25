@@ -65,6 +65,10 @@ export function RideSearchScreen() {
   const [speechSupported, setSpeechSupported] = useState(false);
   const [voiceListening, setVoiceListening] = useState(false);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  const [manualMapMode, setManualMapMode] = useState(false);
+  const [pickupStatusNote, setPickupStatusNote] = useState<string>(
+    'Pickup coordinates ready',
+  );
 
   useEffect(() => {
     if (!guard.authorized) return;
@@ -161,12 +165,25 @@ export function RideSearchScreen() {
   const applyPlaceSelection = (place: SelectedPlaceValue) => {
     setValidationError(null);
     if (activeField === 'PICKUP') {
+      const mode = place.meta?.sourceMode ?? 'SEARCH';
+      const accSuffix =
+        typeof place.meta?.accuracyMeters === 'number'
+          ? ` (±${Math.round(place.meta.accuracyMeters)} m)`
+          : '';
+      setPickupStatusNote(
+        mode === 'MANUAL_MAP'
+          ? `Manual pickup selection (${place.coordinates.latitude.toFixed(5)}, ${place.coordinates.longitude.toFixed(5)})`
+          : mode === 'DEVICE'
+            ? `${place.meta?.isApproximate ? 'Approximate location' : 'Fresh device location'} confirmed${accSuffix}`
+            : `Selected pickup (${place.coordinates.latitude.toFixed(5)}, ${place.coordinates.longitude.toFixed(5)})`,
+      );
       updateSearchQuery({
         pickupId: place.placeId ?? `place-${Date.now()}`,
         pickupName: place.label,
         pickupArea: place.area,
         pickupCoordinates: place.coordinates,
       });
+      setManualMapMode(false);
       setActiveField('DESTINATION');
     } else {
       updateSearchQuery({
@@ -177,6 +194,34 @@ export function RideSearchScreen() {
       });
     }
     setPlaceInputText('');
+  };
+
+  const handleManualMapPickup = async (coords: { latitude: number; longitude: number }) => {
+    setValidationError(null);
+    let label = 'Manual Map Pin';
+    let area = `${coords.latitude.toFixed(5)}, ${coords.longitude.toFixed(5)}`;
+    let placeId: string | null = `manual-${Date.now()}`;
+
+    try {
+      const geocoded = await webApiClient.maps.reverseGeocode(coords);
+      area = geocoded.formattedAddress;
+      label = geocoded.formattedAddress.split(',')[0]?.trim() || 'Manual Map Pin';
+      placeId = geocoded.placeId ?? placeId;
+    } catch {
+      // Preserve clicked map coordinates even if reverse-geocoding fails.
+    }
+
+    setPickupStatusNote(
+      `Manual pickup selection (${coords.latitude.toFixed(5)}, ${coords.longitude.toFixed(5)})`,
+    );
+    updateSearchQuery({
+      pickupId: placeId,
+      pickupName: label,
+      pickupArea: area,
+      // Always keep the user's clicked pin coordinates instead of geocoder centroid.
+      pickupCoordinates: coords,
+    });
+    setManualMapMode(false);
   };
 
   const applyStopSelection = (stop: CampusStop) => {
@@ -333,7 +378,8 @@ export function RideSearchScreen() {
                   }}
                 >
                   <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#777b9b' }}>
-                    PICKUP STOP {activeField === 'PICKUP' ? '(Selecting below)' : ''}
+                    PICKUP STOP {activeField === 'PICKUP' ? '(Selecting below)' : ''} ·{' '}
+                    {pickupStatusNote}
                   </span>
                   <p style={{ margin: '2px 0 0', fontWeight: 800, color: '#11152f' }}>
                     {searchQuery.pickupName}
@@ -504,18 +550,42 @@ export function RideSearchScreen() {
                 <h2 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 800 }}>
                   Route Preview
                 </h2>
-                {routePreview ? (
-                  <span className={commonStyles.pillViolet}>
-                    {(routePreview.distanceMeters / 1000).toFixed(1)} km · ~
-                    {Math.max(1, Math.round(routePreview.durationSeconds / 60))} min
-                    {routePreview.isMock ? ' (mock-dev)' : ''}
-                  </span>
-                ) : routePreviewLoading ? (
-                  <span style={{ fontSize: '0.78rem', color: '#777b9b', fontWeight: 600 }}>
-                    Calculating route...
-                  </span>
-                ) : null}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={() => setManualMapMode((prev) => !prev)}
+                    style={{
+                      border: '1px solid #d5dcf2',
+                      borderRadius: '999px',
+                      padding: '4px 10px',
+                      fontSize: '0.75rem',
+                      fontWeight: 700,
+                      backgroundColor: manualMapMode ? '#11152f' : '#ffffff',
+                      color: manualMapMode ? '#ffffff' : '#4035f5',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {manualMapMode ? 'Cancel Map Pin Mode' : 'Manual Pickup Selection on Map'}
+                  </button>
+                  {routePreview ? (
+                    <span className={commonStyles.pillViolet}>
+                      {(routePreview.distanceMeters / 1000).toFixed(1)} km · ~
+                      {Math.max(1, Math.round(routePreview.durationSeconds / 60))} min
+                      {routePreview.isMock ? ' (mock-dev)' : ''}
+                    </span>
+                  ) : routePreviewLoading ? (
+                    <span style={{ fontSize: '0.78rem', color: '#777b9b', fontWeight: 600 }}>
+                      Calculating route...
+                    </span>
+                  ) : null}
+                </div>
               </div>
+
+              {manualMapMode ? (
+                <p style={{ margin: 0, fontSize: '0.78rem', fontWeight: 700, color: '#4035f5' }}>
+                  Click anywhere on the map below to set your pickup pin directly.
+                </p>
+              ) : null}
 
               {routePreviewError ? (
                 <div className={commonStyles.feedbackBannerError} role="alert">
@@ -526,6 +596,8 @@ export function RideSearchScreen() {
               <GoogleMapView
                 markers={mapMarkers}
                 routePath={routePreview?.geometry.coordinates}
+                interactiveSelection={manualMapMode}
+                onSelectCoordinates={(coords) => void handleManualMapPickup(coords)}
                 height={220}
                 ariaLabel="Pickup and destination Google Map preview"
               />

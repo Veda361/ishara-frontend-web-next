@@ -13,6 +13,7 @@
   "dependencies": {
     "@ishaara/api-client": "file:../packages/api-client",
     "@ishaara/shared-types": "file:../packages/shared-types",
+    "@ishaara/ui": "file:../packages/ui",
     "firebase": "^13.5.0",
     "lucide-react": "^0.511.0",
     "next": "^15.3.0",

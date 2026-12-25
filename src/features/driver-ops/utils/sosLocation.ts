@@ -40,12 +40,12 @@ export function buildSosLocationStateFromFix(
   const acc = Math.round(fix.accuracyMeters);
 
   let label = fix.isLowAccuracy
-    ? `Approximate coordinates (${lat}, ${lng}, ±${acc} m)`
-    : `Device GPS (${lat}, ${lng}, ±${acc} m)`;
+    ? `Approximate location (${lat}, ${lng}, ±${acc} m)`
+    : `Fresh device location (${lat}, ${lng}, ±${acc} m)`;
 
   if (reverseGeocodedAddress) {
     label = fix.isLowAccuracy
-      ? `${reverseGeocodedAddress} (Approximate — ±${acc} m)`
+      ? `${reverseGeocodedAddress} (Approximate location — ±${acc} m)`
       : `${reverseGeocodedAddress} (±${acc} m)`;
   }
 
@@ -53,11 +53,12 @@ export function buildSosLocationStateFromFix(
     label,
     source: 'BROWSER_GEO',
     status: fix.status,
-    note: fix.isNetworkEstimated
-      ? DESKTOP_ACCURACY_DISCLAIMER
-      : fix.isLowAccuracy
-        ? `Low-accuracy fix (±${acc} m). Coordinates are approximate.`
-        : `Fresh high-accuracy device fix (±${acc} m).`,
+    note:
+      fix.isNetworkEstimated || fix.deviceProfile.environment === 'DESKTOP_OR_LAPTOP'
+        ? DESKTOP_ACCURACY_DISCLAIMER
+        : fix.isLowAccuracy
+          ? `Low-accuracy fix (±${acc} m). Coordinates are approximate.`
+          : `Fresh high-accuracy device fix (±${acc} m). Verify street address matches your surroundings.`,
     coordinates: fix.coordinates,
     accuracyMeters: fix.accuracyMeters,
   };

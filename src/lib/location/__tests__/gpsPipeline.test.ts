@@ -12,11 +12,26 @@ import {
   shouldRefreshReverseGeocode,
 } from '@/features/trips/utils/navigationTelemetry';
 import {
+  buildReverseGeocodedSnapshot,
   DEFAULT_GEOLOCATION_THRESHOLDS,
+  detectDeviceLocationProfile,
   evaluateGeolocationPosition,
+  getHonestLocationStatusPresentation,
   requestFreshBrowserPosition,
   startBrowserPositionWatch,
 } from '../browserGeolocation';
+
+const ANDROID_PROFILE = detectDeviceLocationProfile({
+  userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36',
+  maxTouchPoints: 5,
+  userAgentDataMobile: true,
+});
+
+const UBUNTU_DESKTOP_PROFILE = detectDeviceLocationProfile({
+  userAgent: 'Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:132.0) Gecko/20100101 Firefox/132.0',
+  maxTouchPoints: 0,
+  userAgentDataMobile: false,
+});
 
 describe('GPS Accuracy & Live Tracking Pipeline', () => {
   afterEach(() => {
@@ -24,7 +39,18 @@ describe('GPS Accuracy & Live Tracking Pipeline', () => {
     vi.restoreAllMocks();
   });
 
-  it('classifies accurate high-precision fix (<= 100m) as ACTIVE_ACCURATE', () => {
+  it('distinguishes Android mobile devices vs Ubuntu Linux desktop browsers without claiming hardware certainty', () => {
+    expect(ANDROID_PROFILE.environment).toBe('MOBILE_DEVICE');
+    expect(ANDROID_PROFILE.hardwareGpsExpected).toBe(true);
+    expect(ANDROID_PROFILE.advisoryDisclosure).toContain('does not independently certify');
+
+    expect(UBUNTU_DESKTOP_PROFILE.environment).toBe('DESKTOP_OR_LAPTOP');
+    expect(UBUNTU_DESKTOP_PROFILE.hardwareGpsExpected).toBe(false);
+    expect(UBUNTU_DESKTOP_PROFILE.advisoryDisclosure).toContain('Ubuntu Linux');
+    expect(UBUNTU_DESKTOP_PROFILE.advisoryDisclosure).toContain('Lucknow');
+  });
+
+  it('classifies valid fresh Jhansi coordinates on Android (<= 100m) as Fresh device location', () => {
     const now = 1_766_120_000_000;
     const res = evaluateGeolocationPosition(
       {
@@ -37,7 +63,7 @@ describe('GPS Accuracy & Live Tracking Pipeline', () => {
         },
         timestamp: now - 1000,
       },
-      { nowMs: now },
+      { nowMs: now, deviceProfile: ANDROID_PROFILE },
     );
 
     expect(res.ok).toBe(true);
@@ -45,46 +71,73 @@ describe('GPS Accuracy & Live Tracking Pipeline', () => {
 
     expect(res.value.status).toBe('ACTIVE_ACCURATE');
     expect(res.value.quality).toBe('ACCURATE');
+    expect(res.value.source).toBe('BROWSER_HIGH_ACCURACY_UNVERIFIED_SOURCE');
     expect(res.value.isLowAccuracy).toBe(false);
     expect(res.value.isNetworkEstimated).toBe(false);
     expect(res.value.accuracyMeters).toBe(14);
     expect(res.value.speedKmh).toBe(30.6);
 
     const view = getGpsStatusView(res.value.status, res.value);
-    expect(view.badgeLabel).toBe('Active & accurate');
+    expect(view.badgeLabel).toBe('Fresh device location');
     expect(view.tone).toBe('success');
   });
 
-  it('flags coarse IP/Wi-Fi fixes (e.g. Varanasi ISP location) as low accuracy and blocks dispatch sync', () => {
+  it('handles incorrect Lucknow ISP coordinates (26.8376506, 80.9169282) cleanly without overwriting source coordinates or silencing desktop warnings', () => {
     const now = 1_766_120_000_000;
-    const res = evaluateGeolocationPosition(
+    const lucknowEstimate = evaluateGeolocationPosition(
       {
         coords: {
-          latitude: 25.315,
-          longitude: 83.0058,
-          accuracy: 4200,
+          latitude: 26.8376506,
+          longitude: 80.9169282,
+          accuracy: 3500,
         },
         timestamp: now - 500,
       },
-      { nowMs: now },
+      { nowMs: now, deviceProfile: UBUNTU_DESKTOP_PROFILE },
     );
 
-    expect(res.ok).toBe(true);
-    if (!res.ok) throw new Error('Expected low accuracy classification');
+    expect(lucknowEstimate.ok).toBe(true);
+    if (!lucknowEstimate.ok) throw new Error('Expected evaluated Lucknow fix');
 
-    expect(res.value.status).toBe('ACTIVE_LOW_ACCURACY');
-    expect(res.value.quality).toBe('NETWORK_ESTIMATE');
-    expect(res.value.isLowAccuracy).toBe(true);
-    expect(res.value.isNetworkEstimated).toBe(true);
+    expect(lucknowEstimate.value.status).toBe('ACTIVE_LOW_ACCURACY');
+    expect(lucknowEstimate.value.isLowAccuracy).toBe(true);
+    expect(lucknowEstimate.value.isNetworkEstimated).toBe(true);
 
-    const view = getGpsStatusView(res.value.status, res.value);
-    expect(view.badgeLabel).toContain('low accuracy');
+    const view = getGpsStatusView(lucknowEstimate.value.status, lucknowEstimate.value);
+    expect(view.badgeLabel).toBe('Approximate location');
     expect(view.tone).toBe('warning');
+
+    // Even if Google Reverse Geocoding returns slightly snapped street centroid coordinates,
+    // reverse-geocoding MUST preserve the exact queried snapshot coordinates.
+    const snapshot = buildReverseGeocodedSnapshot({
+      sourceCoordinates: lucknowEstimate.value.coordinates,
+      geocodeResult: {
+        placeId: 'ChIJ_lucknow',
+        formattedAddress: 'Arya Nagar, Charbagh, Lucknow, Uttar Pradesh',
+        latitude: 26.8381,
+        longitude: 80.9175,
+        providerName: 'google',
+        isMock: false,
+      },
+      accuracyMeters: lucknowEstimate.value.accuracyMeters,
+      recordedAtIso: lucknowEstimate.value.recordedAtIso,
+      sourceMode: 'DEVICE',
+      isApproximate: true,
+    });
+    expect(snapshot.coordinates).toEqual({
+      latitude: 26.8376506,
+      longitude: 80.9169282,
+    });
+    expect(snapshot.geocodedCentroid).toEqual({
+      latitude: 26.8381,
+      longitude: 80.9175,
+    });
+    expect(snapshot.formattedAddress).toContain('Arya Nagar, Charbagh, Lucknow');
 
     const syncDecision = evaluateTrackingSyncEligibility({
       backendJourneyId: '11111111-1111-4111-8111-111111111111',
-      status: res.value.status,
-      position: res.value,
+      status: lucknowEstimate.value.status,
+      position: lucknowEstimate.value,
       nowMs: now,
       lastSyncMs: 0,
     });
@@ -92,6 +145,35 @@ describe('GPS Accuracy & Live Tracking Pipeline', () => {
       allowed: false,
       reason: 'COARSE_ACCURACY_NOT_SYNCED',
     });
+  });
+
+  it('supports manual pickup selection without letting Google reverse-geocode overwrite the clicked map pin', () => {
+    const clickedJhansiPin = { latitude: 25.451234, longitude: 78.57189 };
+    const manualPresentation = getHonestLocationStatusPresentation(
+      'UNAVAILABLE',
+      null,
+      'MANUAL_MAP',
+    );
+    expect(manualPresentation.label).toBe('Manual pickup selection');
+    expect(manualPresentation.tone).toBe('success');
+
+    const manualSnapshot = buildReverseGeocodedSnapshot({
+      sourceCoordinates: clickedJhansiPin,
+      geocodeResult: {
+        placeId: 'ChIJ_jhansi',
+        formattedAddress: 'Ekta Colony, Unnao Gate, Jhansi, Uttar Pradesh',
+        latitude: 25.452,
+        longitude: 78.573,
+        providerName: 'google',
+        isMock: false,
+      },
+      accuracyMeters: null,
+      recordedAtIso: '2026-12-19T12:00:00.000Z',
+      sourceMode: 'MANUAL_MAP',
+      isApproximate: false,
+    });
+    expect(manualSnapshot.coordinates).toEqual(clickedJhansiPin);
+    expect(manualSnapshot.sourceMode).toBe('MANUAL_MAP');
   });
 
   it('rejects stale timestamps, future drift, null island (0,0), out-of-range coords, and missing accuracy', () => {
@@ -105,7 +187,12 @@ describe('GPS Accuracy & Live Tracking Pipeline', () => {
       { nowMs: now },
     );
     expect(stale.ok).toBe(false);
-    if (!stale.ok) expect(stale.status).toBe('STALE');
+    if (!stale.ok) {
+      expect(stale.status).toBe('STALE');
+      expect(getHonestLocationStatusPresentation(stale.status, null).label).toBe(
+        'Stale location',
+      );
+    }
 
     const future = evaluateGeolocationPosition(
       {
@@ -146,7 +233,7 @@ describe('GPS Accuracy & Live Tracking Pipeline', () => {
     expect(zeroAccuracy.ok).toBe(false);
   });
 
-  it('handles permission denied, timeout, unavailable, and never substitutes Varanasi or Jhansi fallbacks', async () => {
+  it('handles permission denied, timeout (code 3 on desktop vs Android), and unavailable without substituting Lucknow, Varanasi, or Jhansi fallbacks', async () => {
     const mockErrorCases = [
       { code: 1, expectedStatus: 'PERMISSION_DENIED' },
       { code: 3, expectedStatus: 'TIMEOUT' },
@@ -174,7 +261,9 @@ describe('GPS Accuracy & Live Tracking Pipeline', () => {
         },
       });
 
-      const result = await requestFreshBrowserPosition();
+      const result = await requestFreshBrowserPosition({
+        deviceProfile: UBUNTU_DESKTOP_PROFILE,
+      });
       expect(capturedOptions).toMatchObject({
         enableHighAccuracy: true,
         maximumAge: 0,
@@ -182,10 +271,16 @@ describe('GPS Accuracy & Live Tracking Pipeline', () => {
       expect(result.ok).toBe(false);
       if (!result.ok) {
         expect(result.status).toBe(tc.expectedStatus);
+        expect(
+          getHonestLocationStatusPresentation(result.status, null).label,
+        ).toBe('Location unavailable');
         expect(result.message).not.toContain('25.315');
-        expect(result.message).not.toContain('83.005');
-        expect(result.message).not.toContain('Varanasi');
+        expect(result.message).not.toContain('26.837');
         expect(result.message).not.toContain('Beniya');
+        if (tc.code === 3) {
+          expect(result.message).toContain('code 3');
+          expect(result.message).toContain('Desktop');
+        }
       }
     }
 
@@ -216,6 +311,7 @@ describe('GPS Accuracy & Live Tracking Pipeline', () => {
 
     const receivedStatuses: string[] = [];
     const watcher = startBrowserPositionWatch({
+      deviceProfile: ANDROID_PROFILE,
       onPosition: (pos) => receivedStatuses.push(pos.status),
       onError: (err) => receivedStatuses.push(err.status),
     });
@@ -229,8 +325,8 @@ describe('GPS Accuracy & Live Tracking Pipeline', () => {
     // Initial coarse network fix
     callbacks.onSuccess?.({
       coords: {
-        latitude: 25.315,
-        longitude: 83.0058,
+        latitude: 26.8376506,
+        longitude: 80.9169282,
         accuracy: 3800,
         altitude: null,
         altitudeAccuracy: null,
@@ -242,7 +338,7 @@ describe('GPS Accuracy & Live Tracking Pipeline', () => {
       toJSON: () => ({}),
     });
 
-    // Subsequent high-accuracy fix
+    // Subsequent high-accuracy fix in Jhansi
     callbacks.onSuccess?.({
       coords: {
         latitude: 25.4484,
@@ -263,12 +359,12 @@ describe('GPS Accuracy & Live Tracking Pipeline', () => {
     expect(clearWatchSpy).toHaveBeenCalledWith(42);
   });
 
-  it('distinguishes real backend journey UUID tracking from TRP-* session mock disclosure', () => {
+  it('distinguishes real backend journey UUID tracking from TRP-9802 session mock disclosure', () => {
     const mockTrip = resolveNavigationTrip({
-      tripId: 'TRP-6810',
+      tripId: 'TRP-9802',
       backendJourney: null,
       sessionTrip: {
-        id: 'TRP-6810',
+        id: 'TRP-9802',
         driverId: 'drv-1',
         driverName: 'Driver',
         driverType: 'INDIVIDUAL',
@@ -302,9 +398,10 @@ describe('GPS Accuracy & Live Tracking Pipeline', () => {
         recordedAtIso: new Date().toISOString(),
         status: 'ACTIVE_ACCURATE',
         quality: 'ACCURATE',
-        source: 'DEVICE_GPS_OR_HIGH_ACCURACY',
+        source: 'BROWSER_HIGH_ACCURACY_UNVERIFIED_SOURCE',
         isLowAccuracy: false,
         isNetworkEstimated: false,
+        deviceProfile: ANDROID_PROFILE,
       },
       nowMs: Date.now(),
       lastSyncMs: 0,
@@ -366,9 +463,10 @@ describe('GPS Accuracy & Live Tracking Pipeline', () => {
       recordedAtIso: new Date(fixNow).toISOString(),
       status: 'ACTIVE_ACCURATE' as const,
       quality: 'ACCURATE' as const,
-      source: 'DEVICE_GPS_OR_HIGH_ACCURACY' as const,
+      source: 'BROWSER_HIGH_ACCURACY_UNVERIFIED_SOURCE' as const,
       isLowAccuracy: false,
       isNetworkEstimated: false,
+      deviceProfile: ANDROID_PROFILE,
     };
     expect(
       evaluateTrackingSyncEligibility({
@@ -388,7 +486,7 @@ describe('GPS Accuracy & Live Tracking Pipeline', () => {
   it('triggers fresh reverse geocode when coordinates move and blocks stale cached addresses', () => {
     expect(
       shouldRefreshReverseGeocode(
-        { latitude: 25.315, longitude: 83.0058 },
+        { latitude: 26.8376506, longitude: 80.9169282 },
         { latitude: 25.4484, longitude: 78.5685 },
       ),
     ).toBe(true);
@@ -401,7 +499,7 @@ describe('GPS Accuracy & Live Tracking Pipeline', () => {
     ).toBe(false);
   });
 
-  it('keeps Driver SOS non-blocking without geolocation and never falls back to demo Jhansi or Varanasi coordinates', () => {
+  it('keeps Driver SOS non-blocking without geolocation and never falls back to demo Jhansi or Lucknow/Varanasi coordinates', () => {
     const unavailable = createUnavailableSosLocationState(
       'PERMISSION_DENIED',
       'Location permission was denied.',
@@ -410,6 +508,7 @@ describe('GPS Accuracy & Live Tracking Pipeline', () => {
     expect(unavailable.coordinates).toBeNull();
     expect(unavailable.label).not.toContain('Bundelkhand');
     expect(unavailable.label).not.toContain('Varanasi');
+    expect(unavailable.label).not.toContain('Lucknow');
 
     const payloadWithoutGeo = buildDriverSosTriggerPayload(unavailable, 'OTHER');
     expect(payloadWithoutGeo.coordinates).toBeUndefined();
@@ -425,9 +524,10 @@ describe('GPS Accuracy & Live Tracking Pipeline', () => {
         recordedAtIso: new Date().toISOString(),
         status: 'ACTIVE_ACCURATE',
         quality: 'ACCURATE',
-        source: 'DEVICE_GPS_OR_HIGH_ACCURACY',
+        source: 'BROWSER_HIGH_ACCURACY_UNVERIFIED_SOURCE',
         isLowAccuracy: false,
         isNetworkEstimated: false,
+        deviceProfile: ANDROID_PROFILE,
       },
       'Ekta Colony, Unnao Gate, Jhansi',
     );

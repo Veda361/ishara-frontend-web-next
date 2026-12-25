@@ -1,14 +1,26 @@
 'use client';
 
 import { useEffect, useId, useRef, useState } from 'react';
-import { Loader2, LocateFixed, MapPin, Search } from 'lucide-react';
+import {
+  AlertTriangle,
+  Check,
+  Loader2,
+  LocateFixed,
+  Map as MapIcon,
+  MapPin,
+  Search,
+} from 'lucide-react';
 import type {
   Coordinates,
   PlaceAutocompleteSuggestionDto,
 } from '@ishaara/shared-types';
+import { GoogleMapView } from '@/components/maps/GoogleMapView';
 import { webApiClient } from '@/lib/api-client';
 import {
+  buildReverseGeocodedSnapshot,
   DESKTOP_ACCURACY_DISCLAIMER,
+  detectDeviceLocationProfile,
+  getHonestLocationStatusPresentation,
   requestFreshBrowserPosition,
 } from '@/lib/location/browserGeolocation';
 
@@ -16,7 +28,14 @@ export interface SelectedPlaceValue {
   placeId: string | null;
   label: string;
   area: string;
+  /** Authoritative coordinate snapshot (never overwritten by reverse-geocode centroid). */
   coordinates: Coordinates;
+  meta?: {
+    sourceMode: 'DEVICE' | 'MANUAL_MAP' | 'SEARCH';
+    accuracyMeters?: number | null;
+    recordedAtIso?: string;
+    isApproximate?: boolean;
+  };
 }
 
 export interface PlacesAutocompleteInputProps {
@@ -30,6 +49,21 @@ export interface PlacesAutocompleteInputProps {
   onInputChange?: (text: string) => void;
   presetLocations?: readonly SelectedPlaceValue[];
   disabled?: boolean;
+}
+
+interface PendingLocationReview {
+  place: SelectedPlaceValue;
+  sourceMode: 'DEVICE' | 'MANUAL_MAP';
+  statusLabel: string;
+  tone: 'success' | 'warning' | 'danger' | 'neutral';
+  sourceLabel: string;
+  accuracyMeters: number | null;
+  recordedAtIso: string;
+  isApproximate: boolean;
+  isNetworkEstimated: boolean;
+  isDesktopBrowser: boolean;
+  desktopDisclosure: string;
+  reverseGeocodeError: string | null;
 }
 
 export function PlacesAutocompleteInput({
@@ -54,11 +88,9 @@ export function PlacesAutocompleteInput({
   const [locating, setLocating] = useState(false);
   const [suggestions, setSuggestions] = useState<PlaceAutocompleteSuggestionDto[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [pendingApproximatePlace, setPendingApproximatePlace] = useState<{
-    place: SelectedPlaceValue;
-    accuracyMeters: number;
-    isNetworkEstimated: boolean;
-  } | null>(null);
+  const [pendingReview, setPendingReview] = useState<PendingLocationReview | null>(null);
+  const [showManualMapPicker, setShowManualMapPicker] = useState(false);
+  const [manualResolving, setManualResolving] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const sessionTokenRef = useRef<string>(
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -124,12 +156,13 @@ export function PlacesAutocompleteInput({
   const handleChooseSuggestion = async (item: PlaceAutocompleteSuggestionDto) => {
     setLoading(true);
     setErrorMsg(null);
+    setPendingReview(null);
+    setShowManualMapPicker(false);
     try {
       const details = await webApiClient.maps.getPlaceDetails({
         placeId: item.placeId,
         sessionToken: sessionTokenRef.current,
       });
-      // Rotate Places session token after a selection resolves Place Details
       sessionTokenRef.current =
         typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
           ? crypto.randomUUID()
@@ -144,6 +177,9 @@ export function PlacesAutocompleteInput({
         coordinates: {
           latitude: details.latitude,
           longitude: details.longitude,
+        },
+        meta: {
+          sourceMode: 'SEARCH',
         },
       });
     } catch (err: unknown) {
@@ -160,7 +196,8 @@ export function PlacesAutocompleteInput({
   const handleUseCurrentLocation = async () => {
     setLocating(true);
     setErrorMsg(null);
-    setPendingApproximatePlace(null);
+    setPendingReview(null);
+    setShowManualMapPicker(false);
 
     try {
       const fresh = await requestFreshBrowserPosition({ maximumAgeMs: 0 });
@@ -169,44 +206,139 @@ export function PlacesAutocompleteInput({
         return;
       }
 
-      const geocoded = await webApiClient.maps.reverseGeocode(
-        fresh.position.coordinates,
+      const pos = fresh.position;
+      const presentation = getHonestLocationStatusPresentation(
+        pos.status,
+        pos,
+        'DEVICE',
       );
-      const resolvedLabel =
-        geocoded.formattedAddress.split(',')[0]?.trim() || 'Current location';
-      const selectedPlace: SelectedPlaceValue = {
-        placeId: geocoded.placeId,
+      const isDesktop = pos.deviceProfile.environment === 'DESKTOP_OR_LAPTOP';
+
+      let formattedAddress = `Coordinates (${pos.coordinates.latitude.toFixed(5)}, ${pos.coordinates.longitude.toFixed(5)})`;
+      let resolvedLabel = 'Device location';
+      let placeId: string | null = null;
+      let reverseError: string | null = null;
+
+      try {
+        // Always preserve original validated coordinates; reverse-geocoding only supplies human address.
+        const geocoded = await webApiClient.maps.reverseGeocode(pos.coordinates);
+        const snapshot = buildReverseGeocodedSnapshot({
+          sourceCoordinates: pos.coordinates,
+          geocodeResult: geocoded,
+          accuracyMeters: pos.accuracyMeters,
+          recordedAtIso: pos.recordedAtIso,
+          sourceMode: 'DEVICE',
+          isApproximate: pos.isLowAccuracy || isDesktop,
+        });
+        formattedAddress = snapshot.formattedAddress;
+        resolvedLabel =
+          snapshot.formattedAddress.split(',')[0]?.trim() || 'Current location';
+        placeId = snapshot.placeId;
+      } catch (err: unknown) {
+        reverseError =
+          err instanceof Error
+            ? `Address lookup failed (${err.message}). Exact device coordinates remain intact above.`
+            : 'Unable to resolve street address for your coordinates.';
+      }
+
+      const candidatePlace: SelectedPlaceValue = {
+        placeId,
         label: resolvedLabel,
-        area: geocoded.formattedAddress,
-        coordinates: {
-          latitude: geocoded.latitude,
-          longitude: geocoded.longitude,
+        area: formattedAddress,
+        coordinates: pos.coordinates,
+        meta: {
+          sourceMode: 'DEVICE',
+          accuracyMeters: pos.accuracyMeters,
+          recordedAtIso: pos.recordedAtIso,
+          isApproximate: pos.isLowAccuracy || isDesktop,
         },
       };
 
-      if (fresh.position.isLowAccuracy) {
-        // Never silently fill a coarse IP/Wi-Fi city-level location; require explicit confirmation.
-        setPendingApproximatePlace({
-          place: selectedPlace,
-          accuracyMeters: fresh.position.accuracyMeters,
-          isNetworkEstimated: fresh.position.isNetworkEstimated,
-        });
-        setOpen(false);
-        return;
-      }
-
-      setQuery(resolvedLabel);
+      // Always require explicit user confirmation before applying device coordinates to pickup!
+      setPendingReview({
+        place: candidatePlace,
+        sourceMode: 'DEVICE',
+        statusLabel: presentation.label,
+        tone: presentation.tone,
+        sourceLabel: presentation.sourceLabel,
+        accuracyMeters: pos.accuracyMeters,
+        recordedAtIso: pos.recordedAtIso,
+        isApproximate: pos.isLowAccuracy,
+        isNetworkEstimated: pos.isNetworkEstimated,
+        isDesktopBrowser: isDesktop,
+        desktopDisclosure: pos.deviceProfile.advisoryDisclosure,
+        reverseGeocodeError: reverseError,
+      });
       setOpen(false);
-      onSelectPlace(selectedPlace);
-    } catch (err: unknown) {
-      setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : 'Unable to resolve address for your current location.',
-      );
     } finally {
       setLocating(false);
     }
+  };
+
+  const handleManualMapSelect = async (coords: Coordinates) => {
+    setManualResolving(true);
+    setErrorMsg(null);
+    const nowIso = new Date().toISOString();
+    const deviceProfile = detectDeviceLocationProfile();
+    const presentation = getHonestLocationStatusPresentation(
+      'ACTIVE_ACCURATE',
+      null,
+      'MANUAL_MAP',
+    );
+
+    let formattedAddress = `Manual pin (${coords.latitude.toFixed(5)}, ${coords.longitude.toFixed(5)})`;
+    let resolvedLabel = 'Manual Map Pin';
+    let placeId: string | null = null;
+    let reverseError: string | null = null;
+
+    try {
+      const geocoded = await webApiClient.maps.reverseGeocode(coords);
+      const snapshot = buildReverseGeocodedSnapshot({
+        sourceCoordinates: coords,
+        geocodeResult: geocoded,
+        accuracyMeters: null,
+        recordedAtIso: nowIso,
+        sourceMode: 'MANUAL_MAP',
+        isApproximate: false,
+      });
+      formattedAddress = snapshot.formattedAddress;
+      resolvedLabel =
+        snapshot.formattedAddress.split(',')[0]?.trim() || 'Manual Map Pin';
+      placeId = snapshot.placeId;
+    } catch (err: unknown) {
+      reverseError =
+        err instanceof Error
+          ? `Address lookup unavailable (${err.message}). Your clicked map coordinates remain intact.`
+          : 'Address lookup unavailable; your clicked map coordinates remain intact.';
+    } finally {
+      setManualResolving(false);
+    }
+
+    setPendingReview({
+      place: {
+        placeId,
+        label: resolvedLabel,
+        area: formattedAddress,
+        coordinates: coords,
+        meta: {
+          sourceMode: 'MANUAL_MAP',
+          accuracyMeters: null,
+          recordedAtIso: nowIso,
+          isApproximate: false,
+        },
+      },
+      sourceMode: 'MANUAL_MAP',
+      statusLabel: presentation.label,
+      tone: presentation.tone,
+      sourceLabel: presentation.sourceLabel,
+      accuracyMeters: null,
+      recordedAtIso: nowIso,
+      isApproximate: false,
+      isNetworkEstimated: false,
+      isDesktopBrowser: deviceProfile.environment === 'DESKTOP_OR_LAPTOP',
+      desktopDisclosure: '',
+      reverseGeocodeError: reverseError,
+    });
   };
 
   const filteredPresets =
@@ -233,11 +365,12 @@ export function PlacesAutocompleteInput({
         {label}
       </label>
 
-      <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+      <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
         <div
           style={{
             position: 'relative',
             flex: 1,
+            minWidth: '200px',
             display: 'flex',
             alignItems: 'center',
           }}
@@ -315,112 +448,320 @@ export function PlacesAutocompleteInput({
         </div>
 
         {allowCurrentLocation ? (
-          <button
-            type="button"
-            disabled={disabled || locating}
-            onClick={() => void handleUseCurrentLocation()}
-            style={{
-              height: '42px',
-              padding: '0 12px',
-              borderRadius: '12px',
-              border: '1px solid #d5dcf2',
-              backgroundColor: '#f5f6ff',
-              color: '#4035f5',
-              fontSize: '0.8rem',
-              fontWeight: 700,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              cursor: 'pointer',
-              whiteSpace: 'nowrap',
-            }}
-            title="Use current GPS location"
-          >
-            <LocateFixed size={15} aria-hidden="true" />
-            <span>{locating ? 'Locating...' : 'Use GPS'}</span>
-          </button>
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              disabled={disabled || locating}
+              onClick={() => void handleUseCurrentLocation()}
+              style={{
+                height: '42px',
+                padding: '0 12px',
+                borderRadius: '12px',
+                border: '1px solid #d5dcf2',
+                backgroundColor: '#f5f6ff',
+                color: '#4035f5',
+                fontSize: '0.8rem',
+                fontWeight: 700,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+              title="Request current device/browser location"
+            >
+              {locating ? (
+                <Loader2 size={15} aria-hidden="true" />
+              ) : (
+                <LocateFixed size={15} aria-hidden="true" />
+              )}
+              <span>{locating ? 'Locating device...' : 'Use Current Location'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => setShowManualMapPicker((prev) => !prev)}
+              style={{
+                height: '42px',
+                padding: '0 10px',
+                borderRadius: '12px',
+                border: '1px solid #d5dcf2',
+                backgroundColor: showManualMapPicker ? '#11152f' : '#ffffff',
+                color: showManualMapPicker ? '#ffffff' : '#334155',
+                fontSize: '0.78rem',
+                fontWeight: 700,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+              title="Manually click pickup pin on map"
+            >
+              <MapIcon size={14} aria-hidden="true" />
+              <span>{showManualMapPicker ? 'Hide Map Picker' : 'Pick on Map'}</span>
+            </button>
+          </div>
         ) : null}
       </div>
 
       {errorMsg ? (
-        <p
-          role="alert"
-          style={{
-            margin: '6px 0 0',
-            fontSize: '0.78rem',
-            fontWeight: 600,
-            color: '#b91c1c',
-          }}
-        >
-          {errorMsg}
-        </p>
-      ) : null}
-
-      {pendingApproximatePlace ? (
         <div
-          role="alertdialog"
-          aria-label="Confirm approximate browser location"
+          role="alert"
           style={{
             marginTop: '8px',
             padding: '10px 12px',
             borderRadius: '12px',
-            border: '1px solid #fcd34d',
-            backgroundColor: '#fffbeb',
-            color: '#78350f',
+            border: '1px solid #fecaca',
+            backgroundColor: '#fef2f2',
+            color: '#991b1b',
             fontSize: '0.78rem',
+            fontWeight: 600,
             lineHeight: 1.45,
           }}
         >
-          <p style={{ margin: '0 0 6px', fontWeight: 700 }}>
-            Low-accuracy location detected (±
-            {Math.round(pendingApproximatePlace.accuracyMeters)} m):{' '}
-            {pendingApproximatePlace.place.area}
+          <p style={{ margin: '0 0 6px' }}>
+            <strong>Location unavailable:</strong> {errorMsg}
           </p>
-          <p style={{ margin: '0 0 8px' }}>
-            {pendingApproximatePlace.isNetworkEstimated
-              ? DESKTOP_ACCURACY_DISCLAIMER
-              : 'Browser location accuracy exceeds 100 m and may not match your exact street.'}
+          {allowCurrentLocation && !showManualMapPicker ? (
+            <button
+              type="button"
+              onClick={() => setShowManualMapPicker(true)}
+              style={{
+                border: '1px solid #fca5a5',
+                backgroundColor: '#ffffff',
+                color: '#991b1b',
+                borderRadius: '8px',
+                padding: '4px 10px',
+                fontSize: '0.74rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              Open Manual Map Selection
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {pendingReview ? (
+        <div
+          role="alertdialog"
+          aria-label="Confirm detected pickup location"
+          style={{
+            marginTop: '8px',
+            padding: '12px',
+            borderRadius: '12px',
+            border:
+              pendingReview.tone === 'success' && !pendingReview.isDesktopBrowser
+                ? '1px solid #86efac'
+                : '1px solid #fcd34d',
+            backgroundColor:
+              pendingReview.tone === 'success' && !pendingReview.isDesktopBrowser
+                ? '#f0fdf4'
+                : '#fffbeb',
+            color: '#1e293b',
+            fontSize: '0.79rem',
+            lineHeight: 1.5,
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '8px',
+              flexWrap: 'wrap',
+              marginBottom: '6px',
+            }}
+          >
+            <strong style={{ fontSize: '0.82rem', color: '#0f172a' }}>
+              {pendingReview.statusLabel}
+            </strong>
+            <span
+              style={{
+                padding: '2px 8px',
+                borderRadius: '999px',
+                fontSize: '0.71rem',
+                fontWeight: 700,
+                backgroundColor: '#ffffff',
+                border: '1px solid #cbd5e1',
+                color: '#334155',
+              }}
+            >
+              {pendingReview.sourceMode === 'MANUAL_MAP'
+                ? 'Manual confirmation required'
+                : pendingReview.isApproximate || pendingReview.isDesktopBrowser
+                  ? 'Approximate — confirm before saving'
+                  : 'Confirm before saving'}
+            </span>
+          </div>
+
+          <p style={{ margin: '0 0 4px' }}>
+            <strong>Coordinates:</strong>{' '}
+            {pendingReview.place.coordinates.latitude.toFixed(6)},{' '}
+            {pendingReview.place.coordinates.longitude.toFixed(6)}
+            {pendingReview.accuracyMeters !== null
+              ? ` (±${Math.round(pendingReview.accuracyMeters)} m)`
+              : ''}
           </p>
+          <p style={{ margin: '0 0 4px' }}>
+            <strong>Resolved Address:</strong> {pendingReview.place.area}
+          </p>
+          <p style={{ margin: '0 0 6px', fontSize: '0.74rem', color: '#475569' }}>
+            <strong>Source:</strong> {pendingReview.sourceLabel} ·{' '}
+            <strong>Captured:</strong>{' '}
+            {new Date(pendingReview.recordedAtIso).toLocaleTimeString('en-IN', {
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit',
+            })}
+          </p>
+
+          {pendingReview.reverseGeocodeError ? (
+            <p style={{ margin: '0 0 6px', color: '#b91c1c', fontWeight: 600 }}>
+              {pendingReview.reverseGeocodeError}
+            </p>
+          ) : null}
+
+          {pendingReview.sourceMode === 'DEVICE' &&
+          (pendingReview.isApproximate ||
+            pendingReview.isNetworkEstimated ||
+            pendingReview.isDesktopBrowser) ? (
+            <p
+              style={{
+                margin: '0 0 8px',
+                color: '#78350f',
+                display: 'flex',
+                gap: '6px',
+                alignItems: 'flex-start',
+              }}
+            >
+              <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: '2px' }} aria-hidden="true" />
+              <span>
+                {pendingReview.isDesktopBrowser
+                  ? DESKTOP_ACCURACY_DISCLAIMER
+                  : pendingReview.desktopDisclosure}
+              </span>
+            </p>
+          ) : null}
+
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             <button
               type="button"
               onClick={() => {
-                setQuery(pendingApproximatePlace.place.label);
-                onSelectPlace(pendingApproximatePlace.place);
-                setPendingApproximatePlace(null);
+                setQuery(pendingReview.place.label);
+                onSelectPlace(pendingReview.place);
+                setPendingReview(null);
+                setShowManualMapPicker(false);
               }}
               style={{
-                border: '1px solid #d97706',
-                backgroundColor: '#ffffff',
-                color: '#92400e',
+                border: '1px solid #16a34a',
+                backgroundColor: '#16a34a',
+                color: '#ffffff',
                 borderRadius: '8px',
-                padding: '4px 10px',
+                padding: '5px 12px',
+                fontSize: '0.76rem',
+                fontWeight: 700,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                cursor: 'pointer',
+              }}
+            >
+              <Check size={14} aria-hidden="true" />
+              <span>Confirm Pickup Location</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowManualMapPicker(true)}
+              style={{
+                border: '1px solid #94a3b8',
+                backgroundColor: '#ffffff',
+                color: '#0f172a',
+                borderRadius: '8px',
+                padding: '5px 10px',
                 fontSize: '0.75rem',
                 fontWeight: 700,
                 cursor: 'pointer',
               }}
             >
-              Use approximate location anyway
+              Pick Manually on Map
             </button>
+
             <button
               type="button"
               onClick={() => {
-                setPendingApproximatePlace(null);
+                setPendingReview(null);
+                setShowManualMapPicker(false);
               }}
               style={{
                 border: '1px solid #cbd5e1',
                 backgroundColor: '#ffffff',
-                color: '#334155',
+                color: '#475569',
                 borderRadius: '8px',
-                padding: '4px 10px',
+                padding: '5px 10px',
                 fontSize: '0.75rem',
                 fontWeight: 700,
                 cursor: 'pointer',
               }}
             >
-              Discard &amp; search manually
+              Discard &amp; Search Manually
             </button>
           </div>
+        </div>
+      ) : null}
+
+      {showManualMapPicker ? (
+        <div
+          style={{
+            marginTop: '10px',
+            padding: '10px',
+            borderRadius: '14px',
+            border: '1px solid #cbd5e1',
+            backgroundColor: '#f8fafc',
+          }}
+        >
+          <p
+            style={{
+              margin: '0 0 8px',
+              fontSize: '0.76rem',
+              fontWeight: 700,
+              color: '#334155',
+            }}
+          >
+            {manualResolving
+              ? 'Resolving address for selected map pin...'
+              : 'Manual pickup selection: click anywhere on the map to choose your exact pickup pin.'}
+          </p>
+          <GoogleMapView
+            center={
+              pendingReview?.place.coordinates ??
+              locationBias
+            }
+            markers={
+              pendingReview
+                ? [
+                    {
+                      id: 'manual-pickup-pin',
+                      latitude: pendingReview.place.coordinates.latitude,
+                      longitude: pendingReview.place.coordinates.longitude,
+                      title: pendingReview.place.label,
+                      label: 'P',
+                      kind: 'pickup',
+                    },
+                  ]
+                : []
+            }
+            interactiveSelection
+            fitBounds={false}
+            zoom={14}
+            height={200}
+            ariaLabel="Manual pickup location pin selector"
+            onSelectCoordinates={(coords) => void handleManualMapSelect(coords)}
+          />
         </div>
       ) : null}
 
@@ -498,7 +839,9 @@ export function PlacesAutocompleteInput({
                   e.preventDefault();
                   setQuery(preset.label);
                   setOpen(false);
-                  onSelectPlace(preset);
+                  setPendingReview(null);
+                  setShowManualMapPicker(false);
+                  onSelectPlace({ ...preset, meta: { sourceMode: 'SEARCH' } });
                 }}
                 style={{
                   width: '100%',
@@ -539,4 +882,3 @@ export function PlacesAutocompleteInput({
     </div>
   );
 }
-

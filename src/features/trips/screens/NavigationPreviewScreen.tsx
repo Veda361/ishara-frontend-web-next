@@ -42,7 +42,10 @@ import {
   shouldRefreshReverseGeocode,
 } from '@/features/trips/utils/navigationTelemetry';
 import { webApiClient } from '@/lib/api-client';
-import { DESKTOP_ACCURACY_DISCLAIMER } from '@/lib/location/browserGeolocation';
+import {
+  DESKTOP_ACCURACY_DISCLAIMER,
+  detectDeviceLocationProfile,
+} from '@/lib/location/browserGeolocation';
 import { useBrowserGeolocation } from '@/lib/location/useBrowserGeolocation';
 import styles from './TripScreens.module.css';
 
@@ -410,6 +413,15 @@ export function NavigationPreviewScreen({
   }
 
   const gpsView = getGpsStatusView(geo.status, geo.position);
+  const deviceProfile =
+    geo.position?.deviceProfile ?? detectDeviceLocationProfile();
+  const isDesktopEnvironment = deviceProfile.environment === 'DESKTOP_OR_LAPTOP';
+  const matchedReversePlace =
+    reversePlace &&
+    activeDriverCoords &&
+    reversePlace.coordKey === formatCoordinatesKey(activeDriverCoords)
+      ? reversePlace
+      : null;
   const etaSummary = backendTracking?.latestLocation?.approximateEta
     ? `~${Math.max(1, Math.round(backendTracking.latestLocation.approximateEta.estimatedDurationSeconds / 60))} min (${(backendTracking.latestLocation.approximateEta.remainingDistanceMeters / 1000).toFixed(1)} km)`
     : routePreview
@@ -552,7 +564,7 @@ export function NavigationPreviewScreen({
             </div>
           ) : null}
 
-          {geo.isActive && geo.position && geo.isLowAccuracy ? (
+          {geo.isActive && geo.position && (geo.isLowAccuracy || isDesktopEnvironment) ? (
             <div
               role="status"
               style={{
@@ -571,11 +583,13 @@ export function NavigationPreviewScreen({
               <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: '2px' }} aria-hidden="true" />
               <div>
                 <strong>
-                  Approximate Location Warning ({formatAccuracyMeters(geo.position.accuracyMeters)}):
+                  {geo.isLowAccuracy
+                    ? `Approximate Location (${formatAccuracyMeters(geo.position.accuracyMeters)}):`
+                    : `Desktop / Laptop Browser Disclosure (${formatAccuracyMeters(geo.position.accuracyMeters)}):`}
                 </strong>{' '}
-                {geo.isDesktopEstimated
+                {geo.isDesktopEstimated || isDesktopEnvironment
                   ? DESKTOP_ACCURACY_DISCLAIMER
-                  : 'Current location fix exceeds the 100 m high-accuracy threshold. Displayed coordinates and street address are approximate.'}
+                  : 'Current location fix exceeds the 100 m accuracy threshold. Displayed coordinates and street address are approximate.'}
               </div>
             </div>
           ) : null}
@@ -646,6 +660,20 @@ export function NavigationPreviewScreen({
               <li>
                 <Radio size={15} color="#0b46f6" aria-hidden="true" />
                 <span>
+                  Location Availability &amp; Device:{' '}
+                  {geo.isActive ? 'Available' : 'Location unavailable'} ·{' '}
+                  {deviceProfile.platformLabel} (
+                  {geo.isActive && gpsView.isConfirmedAccurate && !isDesktopEnvironment
+                    ? 'Fresh high-accuracy fix'
+                    : geo.isActive
+                      ? 'Approximate / uncertified browser fix'
+                      : 'No active fix'}
+                  )
+                </span>
+              </li>
+              <li>
+                <Radio size={15} color="#0b46f6" aria-hidden="true" />
+                <span>
                   Coordinates:{' '}
                   {activeDriverCoords
                     ? `${activeDriverCoords.latitude.toFixed(5)}, ${activeDriverCoords.longitude.toFixed(5)}`
@@ -672,8 +700,8 @@ export function NavigationPreviewScreen({
                         second: '2-digit',
                       })
                     : geo.status === 'STALE'
-                      ? 'Expired (awaiting fresh fix)'
-                      : 'Not yet captured'}
+                      ? 'Stale location (expired)'
+                      : 'Location unavailable'}
                 </span>
               </li>
               <li>
@@ -684,10 +712,10 @@ export function NavigationPreviewScreen({
                     ? 'Unavailable until a fresh valid position is received'
                     : reverseGeocodeLoading
                       ? 'Resolving address from Google Geocoding...'
-                      : reversePlace
-                        ? `${reversePlace.formattedAddress}${
-                            reversePlace.isApproximate
-                              ? ` (Approximate — ${formatAccuracyMeters(reversePlace.accuracyMeters)})`
+                      : matchedReversePlace
+                        ? `${matchedReversePlace.formattedAddress}${
+                            matchedReversePlace.isApproximate || isDesktopEnvironment
+                              ? ` (Approximate — ${formatAccuracyMeters(matchedReversePlace.accuracyMeters)})`
                               : ''
                           }`
                         : reverseGeocodeError ?? 'Unable to resolve street address'}

@@ -32,6 +32,9 @@ export interface GoogleMapViewProps {
   ariaLabel?: string;
   emptyStateLabel?: string;
   showRecenterButton?: boolean;
+  /** Allows clicking anywhere on the map to choose a manual coordinate pin. */
+  interactiveSelection?: boolean;
+  onSelectCoordinates?: (coords: { latitude: number; longitude: number }) => void;
   onMapError?: (err: GoogleMapsLoadError) => void;
 }
 
@@ -64,6 +67,8 @@ function GoogleMapCanvas({
   ariaLabel = 'Interactive Google Map',
   emptyStateLabel,
   showRecenterButton = true,
+  interactiveSelection = false,
+  onSelectCoordinates,
   onMapError,
 }: GoogleMapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -255,6 +260,34 @@ function GoogleMapCanvas({
       }
     };
   }, [applyViewport, encodedPolyline, markers, routePath, status]);
+
+  // Attach click-to-select pin listener when interactive manual pickup mode is enabled.
+  useEffect(() => {
+    if (status !== 'ready' || !mapRef.current || !window.google?.maps) return;
+    const maps = window.google.maps;
+    const map = mapRef.current;
+
+    map.setOptions({
+      draggableCursor: interactiveSelection && onSelectCoordinates ? 'crosshair' : undefined,
+    });
+
+    if (!interactiveSelection || !onSelectCoordinates) {
+      return;
+    }
+
+    const clickListener = map.addListener('click', (event: google.maps.MapMouseEvent) => {
+      const lat = event.latLng?.lat();
+      const lng = event.latLng?.lng();
+      if (typeof lat === 'number' && typeof lng === 'number' && Number.isFinite(lat) && Number.isFinite(lng)) {
+        onSelectCoordinates({ latitude: lat, longitude: lng });
+      }
+    });
+
+    return () => {
+      maps.event.removeListener(clickListener);
+      map.setOptions({ draggableCursor: undefined });
+    };
+  }, [interactiveSelection, onSelectCoordinates, status]);
 
   // Dispose map listeners on unmount
   useEffect(() => {

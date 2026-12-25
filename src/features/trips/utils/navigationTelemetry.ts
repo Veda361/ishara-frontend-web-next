@@ -1,7 +1,8 @@
 import type { Coordinates, JourneyOfferDto } from '@ishaara/shared-types';
-import type {
-  BrowserGeolocationStatus,
-  ValidatedBrowserPosition,
+import {
+  type BrowserGeolocationStatus,
+  getHonestLocationStatusPresentation,
+  type ValidatedBrowserPosition,
 } from '@/lib/location/browserGeolocation';
 import type { Trip } from '@/features/trips/types';
 
@@ -169,62 +170,20 @@ export interface GpsStatusView {
   badgeLabel: string;
   tone: 'success' | 'warning' | 'danger' | 'neutral';
   sourceLabel: string;
+  isConfirmedAccurate: boolean;
 }
 
 export function getGpsStatusView(
   status: BrowserGeolocationStatus,
   position: ValidatedBrowserPosition | null,
 ): GpsStatusView {
-  switch (status) {
-    case 'ACTIVE_ACCURATE':
-      return {
-        badgeLabel: 'Active & accurate',
-        tone: 'success',
-        sourceLabel: 'Device GPS / high-accuracy browser geolocation',
-      };
-    case 'ACTIVE_LOW_ACCURACY':
-      return {
-        badgeLabel: position?.isNetworkEstimated
-          ? 'Active (low accuracy — Wi-Fi/IP estimate)'
-          : 'Active (low accuracy)',
-        tone: 'warning',
-        sourceLabel: position?.isNetworkEstimated
-          ? 'Browser network / ISP IP estimate (coarse city-level)'
-          : 'Low-accuracy browser Wi-Fi/cell estimate',
-      };
-    case 'STALE':
-      return {
-        badgeLabel: 'Stale location',
-        tone: 'warning',
-        sourceLabel: 'Cached fix expired — awaiting fresh reading',
-      };
-    case 'PERMISSION_DENIED':
-      return {
-        badgeLabel: 'Permission denied',
-        tone: 'danger',
-        sourceLabel: 'Browser geolocation permission blocked',
-      };
-    case 'TIMEOUT':
-      return {
-        badgeLabel: 'Location timeout',
-        tone: 'warning',
-        sourceLabel: 'Timed out waiting for fresh location fix',
-      };
-    case 'UNAVAILABLE':
-      return {
-        badgeLabel: 'Location unavailable',
-        tone: 'danger',
-        sourceLabel: 'No location fix available from browser/device',
-      };
-    case 'REQUESTING':
-    case 'IDLE':
-    default:
-      return {
-        badgeLabel: 'Waiting for fresh fix...',
-        tone: 'neutral',
-        sourceLabel: 'Requesting fresh browser geolocation',
-      };
-  }
+  const presentation = getHonestLocationStatusPresentation(status, position, 'DEVICE');
+  return {
+    badgeLabel: presentation.label,
+    tone: presentation.tone,
+    sourceLabel: presentation.sourceLabel,
+    isConfirmedAccurate: presentation.isConfirmedAccurate,
+  };
 }
 
 export function evaluateTrackingSyncEligibility(params: {
