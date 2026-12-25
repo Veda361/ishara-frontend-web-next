@@ -104,7 +104,25 @@ export function ApplicationStatusScreen() {
     return <AuthRouteGate guard={guard} targetName="Application Status" />;
   }
 
-  const display = getStatusDisplay(data.applicationStatus);
+  const isDraftProfileCompleted =
+    data.applicationStatus === 'DRAFT' &&
+    data.serverDriverProfile?.onboardingStatus === 'PROFILE_COMPLETED';
+
+  const display =
+    data.applicationStatus === 'DRAFT'
+      ? {
+          label: isDraftProfileCompleted ? 'Documents Required' : 'Draft',
+          heading: isDraftProfileCompleted
+            ? 'Documents Required'
+            : 'Draft Not Submitted',
+          description: isDraftProfileCompleted
+            ? 'Profile completed. Please upload and submit your required documents to start verification.'
+            : 'Complete onboarding and submit your application first.',
+          badgeClass: styles.badgePending,
+        }
+      : getStatusDisplay(data.applicationStatus);
+
+  const isDraft = data.applicationStatus === 'DRAFT';
   const readyForReadiness = canAccessDriverReadiness(data);
   const isRejectedOrAction =
     data.applicationStatus === 'REJECTED' ||
@@ -124,22 +142,28 @@ export function ApplicationStatusScreen() {
   const timelineItems: TimelineItem[] = [
     {
       id: 'submitted',
-      title: 'Profile Submitted',
-      description: 'Your details have been submitted successfully.',
+      title: isDraft ? 'Application Not Submitted' : 'Profile Submitted',
+      description: isDraft
+        ? 'Profile completed. Please upload and submit your required documents to start verification.'
+        : 'Your details and documents have been submitted successfully.',
       timestamp: formatDate(data.submittedAt),
-      state: 'done',
+      state: isDraft ? 'pending' : 'done',
       highlightCard: true,
     },
     {
       id: 'docs',
-      title: 'Documents Under Review',
-      description: 'We are verifying your driving license and other details.',
+      title: isDraft ? 'Upload Verification Documents' : 'Documents Under Review',
+      description: isDraft
+        ? 'Driving Licence, Driver Photograph, and Identity Document are required.'
+        : 'We are verifying your driving license and other details.',
       state:
-        data.applicationStatus === 'APPROVED'
-          ? 'done'
-          : isRejectedOrAction
-            ? 'error'
-            : 'active-blue',
+        isDraft
+          ? 'pending'
+          : data.applicationStatus === 'APPROVED'
+            ? 'done'
+            : isRejectedOrAction
+              ? 'error'
+              : 'active-blue',
       highlightCard: true,
     },
     {
@@ -350,14 +374,16 @@ export function ApplicationStatusScreen() {
             </PrimaryButton>
           ) : null}
 
-          {isRejectedOrAction ? (
+          {isDraft || isRejectedOrAction ? (
             <PrimaryButton
               variant="driver"
               size="lg"
               fullWidth
               onClick={handleCorrectAndResubmit}
             >
-              Correct Information &amp; Resubmit
+              {isDraft
+                ? 'Upload & Submit Required Documents'
+                : 'Correct Information & Resubmit'}
             </PrimaryButton>
           ) : null}
 

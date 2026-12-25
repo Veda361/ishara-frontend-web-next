@@ -20,6 +20,7 @@ import {
 import { PrimaryButton } from '@/components/common/PrimaryButton';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
 import { LoadingState } from '@/components/ui/LoadingState';
+import { isDocumentVerificationDisabled } from '@/config/app';
 import { APP_ROUTES } from '@/config/routes';
 import { formatIndianPhoneDisplay } from '@/features/auth/schemas/authSchemas';
 import { OnboardingHeader } from '@/features/driver-onboarding/components/OnboardingHeader';
@@ -78,17 +79,19 @@ export function ReviewDetailsStep() {
         ? 'Agency Driver'
         : 'Not selected';
 
-  const docSummary = [
-    data.documents.DRIVING_LICENSE
-      ? `Licence: ${data.documents.DRIVING_LICENSE.fileName}${data.documents.DRIVING_LICENSE.needsReattach ? ' (re-attach required)' : ''}`
-      : 'Licence: Missing',
-    data.documents.DRIVER_PHOTO
-      ? `Photo: ${data.documents.DRIVER_PHOTO.fileName}${data.documents.DRIVER_PHOTO.needsReattach ? ' (re-attach required)' : ''}`
-      : 'Photo: Missing',
-    data.documents.IDENTITY_DOC
-      ? `ID Doc: ${data.documents.IDENTITY_DOC.fileName}`
-      : null,
-  ].filter((x): x is string => Boolean(x));
+  const docSummary = isDocumentVerificationDisabled()
+    ? ['Disabled for development phase (skipped)']
+    : [
+        data.documents.DRIVING_LICENSE
+          ? `Licence: ${data.documents.DRIVING_LICENSE.fileName}${data.documents.DRIVING_LICENSE.needsReattach ? ' (re-attach required)' : ''}`
+          : 'Licence: Missing',
+        data.documents.DRIVER_PHOTO
+          ? `Photo: ${data.documents.DRIVER_PHOTO.fileName}${data.documents.DRIVER_PHOTO.needsReattach ? ' (re-attach required)' : ''}`
+          : 'Photo: Missing',
+        data.documents.IDENTITY_DOC
+          ? `ID Doc: ${data.documents.IDENTITY_DOC.fileName}`
+          : null,
+      ].filter((x): x is string => Boolean(x));
 
   const reviewItems: ReviewItem[] = [
     {
@@ -210,9 +213,15 @@ export function ReviewDetailsStep() {
     setSubmitting(true);
 
     const res = await driverOnboardingService.submitOnboardingApplication(data);
-    if (!res.ok || !res.data) {
+    if (
+      !res.ok ||
+      !res.data ||
+      res.data.applicationStatus === 'DRAFT' ||
+      !res.data.verification?.activeCaseId
+    ) {
       setErrorMsg(
-        res.error ?? 'Failed to submit application. Please retry.',
+        res.error ??
+          'Profile completed. Please upload and submit your required documents to start verification.',
       );
       setSubmitting(false);
       return;

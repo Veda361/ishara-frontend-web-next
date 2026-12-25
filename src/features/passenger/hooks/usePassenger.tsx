@@ -6,6 +6,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { useAnimationController } from '@/components/animations/AnimationProvider';
@@ -206,6 +207,7 @@ export function PassengerProvider({ children }: { children: React.ReactNode }) {
   const isAuthenticatedUser =
     sessionStatus === 'authenticated' && Boolean(user?.id);
   const currentUserId = user?.id ?? null;
+  const prevUserIdRef = useRef<string | null>(null);
 
   const refreshBookings = useCallback(
     async (signal?: AbortSignal) => {
@@ -279,6 +281,11 @@ export function PassengerProvider({ children }: { children: React.ReactNode }) {
   );
 
   useEffect(() => {
+    if (prevUserIdRef.current !== currentUserId) {
+      prevUserIdRef.current = currentUserId;
+      setState(createInitialState());
+    }
+
     if (!isAuthenticatedUser) {
       setState(createInitialState());
       return;

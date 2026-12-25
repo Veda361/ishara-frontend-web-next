@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { PrimaryButton } from '@/components/common/PrimaryButton';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
+import { isDocumentVerificationDisabled } from '@/config/app';
 import { DocumentUploader } from '@/features/driver-onboarding/components/DocumentUploader';
 import { OnboardingHeader } from '@/features/driver-onboarding/components/OnboardingHeader';
 import { OnboardingInput } from '@/features/driver-onboarding/components/OnboardingInput';
@@ -58,6 +59,7 @@ export function DriverDetailsStep() {
   } = useDriverOnboarding();
 
   const driverType = data.driverType ?? 'AGENCY';
+  const documentVerificationDisabled = isDocumentVerificationDisabled();
 
   const [drivingDetails, setDrivingDetails] =
     useState<DriverExperienceAndLicense>(data.drivingDetails);
@@ -381,37 +383,52 @@ export function DriverDetailsStep() {
             <div>
               <h2 className={styles.sectionCardTitle}>Verification Documents</h2>
               <p className={styles.sectionCardSub}>
-                Upload clear scans (files remain in session memory and are not
-                persisted to localStorage).
+                {documentVerificationDisabled
+                  ? 'Temporarily disabled for the development phase.'
+                  : 'Upload clear scans (files remain in session memory and are not persisted to localStorage).'}
               </p>
             </div>
           </div>
 
-          <DocumentUploader
-            kind="DRIVING_LICENSE"
-            value={data.documents.DRIVING_LICENSE}
-            onChange={(item) => {
-              setDocumentItem('DRIVING_LICENSE', item);
-              clearError('doc_DRIVING_LICENSE');
-            }}
-            error={fieldErrors.doc_DRIVING_LICENSE}
-          />
+          {documentVerificationDisabled ? (
+            <div className={styles.agencyInfoNote} role="status">
+              <strong>Development Mode:</strong> Driving Licence, Driver
+              Photograph, and Identity Document verification are disabled for
+              now. You can continue onboarding without uploading documents.
+            </div>
+          ) : (
+            <>
+              <DocumentUploader
+                kind="DRIVING_LICENSE"
+                value={data.documents.DRIVING_LICENSE}
+                onChange={(item) => {
+                  setDocumentItem('DRIVING_LICENSE', item);
+                  clearError('doc_DRIVING_LICENSE');
+                }}
+                error={fieldErrors.doc_DRIVING_LICENSE}
+              />
 
-          <DocumentUploader
-            kind="DRIVER_PHOTO"
-            value={data.documents.DRIVER_PHOTO}
-            onChange={(item) => {
-              setDocumentItem('DRIVER_PHOTO', item);
-              clearError('doc_DRIVER_PHOTO');
-            }}
-            error={fieldErrors.doc_DRIVER_PHOTO}
-          />
+              <DocumentUploader
+                kind="DRIVER_PHOTO"
+                value={data.documents.DRIVER_PHOTO}
+                onChange={(item) => {
+                  setDocumentItem('DRIVER_PHOTO', item);
+                  clearError('doc_DRIVER_PHOTO');
+                }}
+                error={fieldErrors.doc_DRIVER_PHOTO}
+              />
 
-          <DocumentUploader
-            kind="IDENTITY_DOC"
-            value={data.documents.IDENTITY_DOC}
-            onChange={(item) => setDocumentItem('IDENTITY_DOC', item)}
-          />
+              <DocumentUploader
+                kind="IDENTITY_DOC"
+                value={data.documents.IDENTITY_DOC}
+                onChange={(item) => {
+                  setDocumentItem('IDENTITY_DOC', item);
+                  clearError('doc_IDENTITY_DOC');
+                }}
+                error={fieldErrors.doc_IDENTITY_DOC}
+              />
+            </>
+          )}
         </section>
 
         {/* Branch: Personal Vehicle ONLY for Individual Drivers */}

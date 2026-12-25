@@ -8,6 +8,7 @@ import {
   useMemo,
   useState,
 } from 'react';
+import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
 import { useDriverOnboarding } from '@/features/driver-onboarding/hooks/useDriverOnboarding';
 import { useTripCreation } from '@/features/trips/hooks/useTripCreation';
 import { APP_ROUTES } from '@/config/routes';
@@ -35,6 +36,10 @@ import {
 } from '../utils/driverCapabilities';
 
 const DRIVER_OPS_STORAGE_KEY = 'ishara.driverOps.v1';
+
+function getScopedDriverOpsKey(userId: string | null): string | null {
+  return userId ? `${DRIVER_OPS_STORAGE_KEY}.${userId}` : null;
+}
 
 interface PersistedDriverOpsState {
   requests: PassengerRequest[];
@@ -111,15 +116,19 @@ interface DriverOpsContextValue {
   deleteTrustedContact: (id: string) => void;
   logDemoSos: (
     locationLabel: string,
-    locationSource: 'BROWSER_GEO' | 'DEMO_FALLBACK',
+    locationSource: 'BROWSER_GEO' | 'UNAVAILABLE' | 'DEMO_FALLBACK',
   ) => SosTriggerLog;
 }
 
 const DriverOpsContext = createContext<DriverOpsContextValue | null>(null);
 
 export function DriverOpsProvider({ children }: { children: React.ReactNode }) {
+  const { user, sessionStatus } = useAuthSession();
   const { data: driverData, saveBasicDetails } = useDriverOnboarding();
   const { createTripFromDraft } = useTripCreation();
+  const activeUserId =
+    sessionStatus === 'authenticated' ? (user?.id ?? null) : null;
+  const scopedStorageKey = getScopedDriverOpsKey(activeUserId);
 
   const [state, setState] = useState<PersistedDriverOpsState>(
     createInitialOpsState,
@@ -127,8 +136,15 @@ export function DriverOpsProvider({ children }: { children: React.ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
+    setHydrated(false);
     try {
-      const raw = window.sessionStorage.getItem(DRIVER_OPS_STORAGE_KEY);
+      // Remove legacy unscoped cache so switching accounts never leaks state.
+      window.sessionStorage.removeItem(DRIVER_OPS_STORAGE_KEY);
+      if (!scopedStorageKey) {
+        setState(createInitialOpsState());
+        return;
+      }
+      const raw = window.sessionStorage.getItem(scopedStorageKey);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<PersistedDriverOpsState>;
         if (parsed && typeof parsed === 'object') {
@@ -151,26 +167,28 @@ export function DriverOpsProvider({ children }: { children: React.ReactNode }) {
                 ? parsed.activeRouteOverride
                 : '',
           });
+          return;
         }
       }
+      setState(createInitialOpsState());
     } catch {
       // Ignore storage read failure in restricted contexts
     } finally {
       setHydrated(true);
     }
-  }, []);
+  }, [scopedStorageKey]);
 
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || !scopedStorageKey) return;
     try {
       window.sessionStorage.setItem(
-        DRIVER_OPS_STORAGE_KEY,
+        scopedStorageKey,
         JSON.stringify(state),
       );
     } catch {
       // Ignore storage quota failure
     }
-  }, [hydrated, state]);
+  }, [hydrated, scopedStorageKey, state]);
 
   const capabilities = useMemo(
     () => getDriverCapabilities(driverData),
@@ -474,7 +492,7 @@ export function DriverOpsProvider({ children }: { children: React.ReactNode }) {
   const logDemoSos = useCallback(
     (
       locationLabel: string,
-      locationSource: 'BROWSER_GEO' | 'DEMO_FALLBACK',
+      locationSource: 'BROWSER_GEO' | 'UNAVAILABLE' | 'DEMO_FALLBACK',
     ): SosTriggerLog => {
       const entry: SosTriggerLog = {
         id: `sos-demo-${Date.now()}`,

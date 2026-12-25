@@ -42,11 +42,27 @@ export function StudentProfileSetupScreen() {
   });
   const {
     state,
+    hydrated,
+    sessionStatus,
     user,
     passengerProfile,
     refreshServerSession,
     saveCompletedProfile,
   } = useAuthSession();
+
+  const shouldRedirectToDashboard = Boolean(
+    hydrated &&
+      sessionStatus === 'authenticated' &&
+      passengerProfile?.isProfileCompleted &&
+      user?.name &&
+      !/^User \d{4}$/.test(user.name.trim()),
+  );
+
+  useEffect(() => {
+    if (shouldRedirectToDashboard) {
+      router.replace(APP_ROUTES.passenger.dashboard);
+    }
+  }, [router, shouldRedirectToDashboard]);
 
   const initialPhoneDigits = normalizeIndianPhoneDigits(
     user?.phoneNumber ??
@@ -142,7 +158,14 @@ export function StudentProfileSetupScreen() {
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  if (!guard.authorized) {
+  if (!guard.authorized || shouldRedirectToDashboard) {
+    if (shouldRedirectToDashboard) {
+      return (
+        <AuthLayout maxWidth="compact">
+          <LoadingState label="Profile already completed. Opening Passenger Dashboard..." />
+        </AuthLayout>
+      );
+    }
     return (
       <AuthRouteGate
         guard={guard}

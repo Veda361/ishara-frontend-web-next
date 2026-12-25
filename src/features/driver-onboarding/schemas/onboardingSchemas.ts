@@ -1,3 +1,4 @@
+import { isDocumentVerificationDisabled } from '@/config/app';
 import { DOCUMENT_REQUIREMENTS } from '@/features/driver-onboarding/constants';
 import type {
   DriverBasicDetails,
@@ -120,13 +121,24 @@ export function validateDriverDetailsAndDocuments(params: {
     fieldErrors.emergencyRelationship = 'Select a relationship.';
   }
 
-  // Document uploads are optional in Phase 7C (completed in Phase 7E / Driver Documents)
-  (['DRIVING_LICENSE', 'DRIVER_PHOTO'] as const).forEach((kind) => {
-    const doc = params.documents[kind];
-    if (doc && doc.uploadState === 'ERROR') {
-      fieldErrors[`doc_${kind}`] = `Retry or remove the failed ${DOCUMENT_REQUIREMENTS[kind].title} upload.`;
-    }
-  });
+  if (!isDocumentVerificationDisabled()) {
+    (['DRIVING_LICENSE', 'DRIVER_PHOTO', 'IDENTITY_DOC'] as const).forEach((kind) => {
+      const doc = params.documents[kind];
+      if (!doc) {
+        fieldErrors[`doc_${kind}`] = `Please upload ${DOCUMENT_REQUIREMENTS[kind].title}.`;
+        return;
+      }
+      if (doc.uploadState === 'ERROR') {
+        fieldErrors[`doc_${kind}`] =
+          doc.errorMessage ??
+          `Retry or replace the ${DOCUMENT_REQUIREMENTS[kind].title} upload.`;
+        return;
+      }
+      if (doc.uploadState !== 'UPLOADED' || !doc.storageObjectId) {
+        fieldErrors[`doc_${kind}`] = `Please complete uploading ${DOCUMENT_REQUIREMENTS[kind].title}.`;
+      }
+    });
+  }
 
   // Personal vehicle registration is handled separately in Vehicles; validate only if provided here
   if (params.driverType === 'INDIVIDUAL') {

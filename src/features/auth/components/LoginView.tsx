@@ -13,7 +13,10 @@ import { FormField } from '@/components/ui/FormField';
 import { LoadingState } from '@/components/ui/LoadingState';
 import { APP_ROUTES } from '@/config/routes';
 import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
-import { sanitizeInternalNextPath } from '@/features/auth/utils/routeDecision';
+import {
+  resolveUserRouteDecision,
+  sanitizeInternalNextPath,
+} from '@/features/auth/utils/routeDecision';
 import {
   normalizeIndianPhoneDigits,
   validatePhoneInput,
@@ -55,9 +58,15 @@ export function LoginView({ initialRole, nextPath }: LoginViewProps) {
   const safeNext = sanitizeInternalNextPath(nextPath);
   const {
     state,
+    hydrated,
+    sessionStatus,
+    user,
+    passengerProfile,
+    driverProfile,
     setIntendedRole,
     beginOtpChallenge,
     completePassengerGoogleAuth,
+    resetSession,
   } = useAuthSession();
 
   const activeRole = initialRole ?? state.intendedRole;
@@ -67,6 +76,26 @@ export function LoginView({ initialRole, nextPath }: LoginViewProps) {
       setIntendedRole(initialRole);
     }
   }, [initialRole, setIntendedRole, state.intendedRole]);
+
+  // Restore already-authenticated sessions automatically instead of showing login/onboarding again.
+  useEffect(() => {
+    if (!hydrated || sessionStatus !== 'authenticated' || !user) return;
+    if (activeRole === 'DRIVER_CONDUCTOR') {
+      router.replace(safeNext ?? APP_ROUTES.driver.restoring);
+      return;
+    }
+    if (passengerProfile?.isProfileCompleted) {
+      router.replace(safeNext ?? APP_ROUTES.passenger.dashboard);
+    }
+  }, [
+    activeRole,
+    hydrated,
+    passengerProfile?.isProfileCompleted,
+    router,
+    safeNext,
+    sessionStatus,
+    user,
+  ]);
 
   const [showPhoneForm, setShowPhoneForm] = useState(false);
   const [phoneDigits, setPhoneDigits] = useState('');
@@ -154,9 +183,9 @@ export function LoginView({ initialRole, nextPath }: LoginViewProps) {
       intendedRole: activeRole,
       postOtpRoute:
         safeNext ??
-        (activeRole === 'PASSENGER'
-          ? APP_ROUTES.passenger.setupProfile
-          : APP_ROUTES.driver.restoring),
+        (activeRole === 'DRIVER_CONDUCTOR'
+          ? APP_ROUTES.driver.restoring
+          : undefined),
     });
 
     router.push(APP_ROUTES.auth.verifyOtp);
@@ -223,6 +252,61 @@ export function LoginView({ initialRole, nextPath }: LoginViewProps) {
         </div>
 
         <ErrorMessage message={formError} />
+
+        {hydrated && sessionStatus === 'authenticated' && user ? (
+          <div className={styles.mockNotice} role="status">
+            <ShieldCheck size={17} className={styles.mockNoticeIcon} aria-hidden="true" />
+            <div>
+              <span>
+                Currently signed in as <strong>{user.email}</strong>.{' '}
+              </span>
+              <button
+                type="button"
+                onClick={resetSession}
+                style={{
+                  border: 0,
+                  background: 'transparent',
+                  padding: 0,
+                  color: '#4035f5',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  textDecoration: 'underline',
+                }}
+              >
+                Sign out to switch account
+              </button>
+              <span>
+                {' '}
+                or{' '}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const decision = resolveUserRouteDecision({
+                      sessionStatus,
+                      user,
+                      passengerProfile,
+                      driverProfile,
+                      targetPortal: activeRole === 'DRIVER_CONDUCTOR' ? 'DRIVER' : 'PASSENGER',
+                    });
+                    router.push(decision.redirectTo ?? APP_ROUTES.passenger.dashboard);
+                  }}
+                  style={{
+                    border: 0,
+                    background: 'transparent',
+                    padding: 0,
+                    color: '#0b46f6',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    textDecoration: 'underline',
+                  }}
+                >
+                  continue existing session
+                </button>
+                .
+              </span>
+            </div>
+          </div>
+        ) : null}
 
         {googleNotice ? (
           <div className={styles.mockNotice} role="status">

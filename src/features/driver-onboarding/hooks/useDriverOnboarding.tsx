@@ -6,9 +6,13 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
-import type { DriverProfileDto } from '@ishaara/shared-types';
+import type {
+  DriverProfileDto,
+  DriverVerificationDto,
+} from '@ishaara/shared-types';
 import { APP_ROUTES, type AppRoutePath } from '@/config/routes';
 import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
 import {
@@ -171,6 +175,7 @@ interface DriverOnboardingContextValue {
     submittedAt: string;
     estimatedReviewTime: string;
     driverProfile?: DriverProfileDto;
+    verification?: DriverVerificationDto | null;
   }) => void;
   applyServerRestoreSummary: (summary: SessionRestoreSummary) => void;
   syncFromServer: () => Promise<void>;
@@ -199,9 +204,11 @@ export function DriverOnboardingProvider({
   const [driverHydrated, setDriverHydrated] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
   const [editReturnToReview, setEditReturnToReview] = useState(false);
+  const activeUserIdRef = useRef<string | null>(null);
 
   const syncFromServer = useCallback(async () => {
     if (sessionStatus !== 'authenticated') {
+      activeUserIdRef.current = null;
       setData(INITIAL_DATA);
       setServerError(null);
       return;
@@ -223,6 +230,7 @@ export function DriverOnboardingProvider({
         driverProfile: res.data!.driverProfile,
         verification: res.data!.verification,
         approvedVehiclesCount: res.data!.approvedVehiclesCount,
+        uploadedObjects: res.data!.uploadedObjects,
         currentDraft: prev,
       }),
     );
@@ -240,11 +248,21 @@ export function DriverOnboardingProvider({
   useEffect(() => {
     if (!sessionHydrated) return;
 
-    if (sessionStatus !== 'authenticated') {
+    const currentUserId = user?.id ?? null;
+    if (sessionStatus !== 'authenticated' || !currentUserId) {
+      activeUserIdRef.current = null;
       setData(INITIAL_DATA);
       setServerError(null);
       setDriverHydrated(true);
       return;
+    }
+
+    // Clear previous account's in-memory onboarding state immediately on user switch.
+    const switchedAccount = activeUserIdRef.current !== currentUserId;
+    activeUserIdRef.current = currentUserId;
+    if (switchedAccount) {
+      setDriverHydrated(false);
+      setData(INITIAL_DATA);
     }
 
     const controller = new AbortController();
@@ -260,7 +278,8 @@ export function DriverOnboardingProvider({
               driverProfile: res.data!.driverProfile ?? driverProfile,
               verification: res.data!.verification,
               approvedVehiclesCount: res.data!.approvedVehiclesCount,
-              currentDraft: prev,
+              uploadedObjects: res.data!.uploadedObjects,
+              currentDraft: switchedAccount ? INITIAL_DATA : prev,
             }),
           );
         } else {
@@ -271,7 +290,7 @@ export function DriverOnboardingProvider({
               driverProfile,
               verification: null,
               approvedVehiclesCount: 0,
-              currentDraft: prev,
+              currentDraft: switchedAccount ? INITIAL_DATA : prev,
             }),
           );
         }
@@ -420,6 +439,7 @@ export function DriverOnboardingProvider({
       submittedAt: string;
       estimatedReviewTime: string;
       driverProfile?: DriverProfileDto;
+      verification?: DriverVerificationDto | null;
     }) => {
       if (payload.driverProfile) {
         setDriverProfile(payload.driverProfile);
@@ -431,6 +451,7 @@ export function DriverOnboardingProvider({
         submittedAt: payload.submittedAt,
         estimatedReviewTime: payload.estimatedReviewTime,
         serverDriverProfile: payload.driverProfile ?? prev.serverDriverProfile,
+        serverVerification: payload.verification ?? prev.serverVerification,
       }));
       void refreshServerSession();
     },
@@ -446,6 +467,7 @@ export function DriverOnboardingProvider({
           driverProfile: summary.driverProfile,
           verification: summary.verification,
           approvedVehiclesCount: summary.approvedVehiclesCount,
+          uploadedObjects: summary.uploadedObjects,
           currentDraft: prev,
         }),
       );

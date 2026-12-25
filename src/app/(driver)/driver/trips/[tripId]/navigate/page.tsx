@@ -2,8 +2,8 @@ import type { Metadata } from 'next';
 import { NavigationPreviewScreen } from '@/features/trips/screens/NavigationPreviewScreen';
 
 export const metadata: Metadata = {
-  title: 'Navigation Preview',
-  description: 'Frontend-only pickup navigation preview for your ISHAARA trip.',
+  title: 'Active Journey Navigation',
+  description: 'Live driver navigation, GPS quality telemetry, and route preview for ISHAARA.',
 };
 
 interface TripNavigatePageProps {

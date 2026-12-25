@@ -22,6 +22,7 @@ import { AuthRouteGate } from '@/components/auth/AuthRouteGate';
 import { PageContainer } from '@/components/common/PageContainer';
 import { PrimaryButton } from '@/components/common/PrimaryButton';
 import { SecondaryButton } from '@/components/common/SecondaryButton';
+import { LoadingState } from '@/components/ui/LoadingState';
 import { RoleBadge } from '@/components/auth/RoleBadge';
 import { APP_ROUTES } from '@/config/routes';
 import { useAuthGuard } from '@/features/auth/hooks/useAuthGuard';
@@ -48,7 +49,12 @@ export function DriverDashboardView() {
     requiredRole: 'DRIVER_CONDUCTOR',
     requireApprovedDriver: true,
   });
-  const { data } = useDriverOnboarding();
+  const {
+    data,
+    hydrated: driverHydrated,
+    serverError,
+    syncFromServer,
+  } = useDriverOnboarding();
   const { trips } = useTripCreation();
   const { pendingRequestsCount, unreadNotificationsCount } = useDriverOps();
 
@@ -73,6 +79,35 @@ export function DriverDashboardView() {
         guard={guard}
         targetName="Driver & Conductor Dashboard"
       />
+    );
+  }
+
+  // Wait for DriverOnboardingProvider hydration before checking dashboard eligibility so approved drivers never flash a false lock screen.
+  if (!driverHydrated) {
+    return (
+      <OnboardingShell maxWidth="sm">
+        <LoadingState label="Loading your verified driver workspace..." />
+      </OnboardingShell>
+    );
+  }
+
+  if (serverError && !canAccessDriverDashboard(data)) {
+    return (
+      <OnboardingShell maxWidth="sm">
+        <div className={statusStyles.heroBanner} role="alert">
+          <span className={statusStyles.badgePending}>SYNC ISSUE</span>
+          <h1 className={statusStyles.heading}>Unable to Load Driver Details</h1>
+          <p className={statusStyles.subtitle}>{serverError}</p>
+          <PrimaryButton
+            type="button"
+            variant="driver"
+            size="lg"
+            onClick={() => void syncFromServer()}
+          >
+            Retry Driver Sync
+          </PrimaryButton>
+        </div>
+      </OnboardingShell>
     );
   }
 

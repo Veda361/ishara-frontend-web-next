@@ -64,6 +64,9 @@ export interface UploadedDocumentItem {
   uploadState: 'IDLE' | 'UPLOADING' | 'UPLOADED' | 'ERROR';
   uploadProgress: number;
   errorMessage?: string;
+  storageObjectId?: string;
+  objectKey?: string;
+  alreadySubmitted?: boolean;
   isMockUpload: boolean;
   /** True when restored from draft metadata after browser reload without binary file in memory. */
   needsReattach?: boolean;

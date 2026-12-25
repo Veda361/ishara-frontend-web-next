@@ -8,6 +8,7 @@ import {
   Bus,
   CheckCircle2,
   Clock,
+  ExternalLink,
   FileText,
   HelpCircle,
   History,
@@ -18,9 +19,13 @@ import {
 import { AuthRouteGate } from '@/components/auth/AuthRouteGate';
 import { PageContainer } from '@/components/common/PageContainer';
 import { PrimaryButton } from '@/components/common/PrimaryButton';
+import { ErrorMessage } from '@/components/ui/ErrorMessage';
+import { LoadingState } from '@/components/ui/LoadingState';
+import { isDocumentVerificationDisabled } from '@/config/app';
 import { APP_ROUTES } from '@/config/routes';
 import { useAuthGuard } from '@/features/auth/hooks/useAuthGuard';
 import { useDriverOnboarding } from '@/features/driver-onboarding/hooks/useDriverOnboarding';
+import { driverOnboardingService } from '@/features/driver-onboarding/services/driverOnboardingService';
 import { DriverAppShell } from '@/features/driver/components/DriverAppShell';
 import { useTripCreation } from '@/features/trips/hooks/useTripCreation';
 import { formatTime24To12 } from '@/features/trips/schemas/tripSchemas';
@@ -343,15 +348,45 @@ export function DriverDocumentsScreen() {
     minStep: 'OTP_VERIFIED',
     requiredRole: 'DRIVER_CONDUCTOR',
   });
-  const { data: driverData } = useDriverOnboarding();
+  const { data: driverData, hydrated, syncFromServer } = useDriverOnboarding();
+  const [openingDocId, setOpeningDocId] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
 
   if (!guard.authorized) {
     return <AuthRouteGate guard={guard} targetName="Driver Documents" />;
   }
 
+  if (!hydrated) {
+    return (
+      <DriverAppShell activeTab="profile">
+        <main className={commonStyles.main}>
+          <PageContainer className={commonStyles.container}>
+            <LoadingState label="Restoring uploaded documents from server..." />
+          </PageContainer>
+        </main>
+      </DriverAppShell>
+    );
+  }
+
   const uploadedDocs = Object.values(driverData.documents).filter(
     (doc): doc is NonNullable<typeof doc> => doc !== null,
   );
+
+  const handleOpenDocument = async (storageObjectId: string) => {
+    setDownloadError(null);
+    setOpeningDocId(storageObjectId);
+    const res = await driverOnboardingService.getDocumentDownloadUrl(storageObjectId);
+    setOpeningDocId(null);
+    if (!res.ok || !res.data) {
+      setDownloadError(
+        res.error ?? 'Unable to generate secure download link for this document.',
+      );
+      return;
+    }
+    if (typeof window !== 'undefined') {
+      window.open(res.data.downloadUrl, '_blank', 'noopener,noreferrer');
+    }
+  };
 
   return (
     <DriverAppShell activeTab="profile">
@@ -359,7 +394,7 @@ export function DriverDocumentsScreen() {
         <PageContainer className={commonStyles.container}>
           <SubScreenHeader
             title="My Documents"
-            subtitle="Driving license, identity verification, and vehicle document status."
+            subtitle="Server-verified driving license, identity document, and driver photo records."
           />
 
           <section style={CARD_STYLE}>
@@ -375,9 +410,13 @@ export function DriverDocumentsScreen() {
               </span>
             </div>
 
+            <ErrorMessage message={downloadError} />
+
             {uploadedDocs.length === 0 ? (
               <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--color-ink-muted)' }}>
-                No documents uploaded in the current browser session yet.
+                {isDocumentVerificationDisabled()
+                  ? 'Document verification is currently disabled for the development phase.'
+                  : 'No documents uploaded to ISHAARA storage yet.'}
               </p>
             ) : (
               uploadedDocs.map((doc) => (
@@ -401,21 +440,76 @@ export function DriverDocumentsScreen() {
                       <p style={{ margin: 0, fontWeight: 800 }}>{doc.kind}</p>
                       <p style={{ margin: '2px 0 0', fontSize: '0.78rem', color: 'var(--color-ink-muted)' }}>
                         {doc.fileName}
+                        {doc.fileSizeBytes > 0
+                          ? ` · ${(doc.fileSizeBytes / 1024).toFixed(1)} KB`
+                          : ''}
                       </p>
                     </div>
                   </div>
-                  <span style={{ fontSize: '0.78rem', fontWeight: 800, color: '#0d7a43', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                    <CheckCircle2 size={14} aria-hidden="true" />
-                    {doc.uploadState} (Demo)
-                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                    <span
+                      style={{
+                        fontSize: '0.78rem',
+                        fontWeight: 800,
+                        color: doc.uploadState === 'ERROR' ? '#b91c1c' : '#0d7a43',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                      }}
+                    >
+                      <CheckCircle2 size={14} aria-hidden="true" />
+                      {doc.alreadySubmitted
+                        ? driverData.applicationStatus === 'APPROVED'
+                          ? 'Approved on server'
+                          : 'Submitted on server'
+                        : 'Uploaded to storage'}
+                    </span>
+
+                    {doc.storageObjectId ? (
+                      <button
+                        type="button"
+                        disabled={openingDocId === doc.storageObjectId}
+                        onClick={() => void handleOpenDocument(doc.storageObjectId!)}
+                        style={{
+                          padding: '6px 10px',
+                          borderRadius: '10px',
+                          border: '1px solid #c7d7fb',
+                          backgroundColor: '#ffffff',
+                          color: '#0b46f6',
+                          fontSize: '0.78rem',
+                          fontWeight: 700,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <ExternalLink size={13} aria-hidden="true" />
+                        <span>
+                          {openingDocId === doc.storageObjectId ? 'Opening...' : 'View File'}
+                        </span>
+                      </button>
+                    ) : null}
+                  </div>
                 </div>
               ))
             )}
 
             <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-              <PrimaryButton href={APP_ROUTES.driver.onboarding} variant="driver" size="md">
-                Manage Documents
-              </PrimaryButton>
+              {driverData.applicationStatus !== 'APPROVED' ? (
+                <PrimaryButton href={APP_ROUTES.driver.onboarding} variant="driver" size="md">
+                  Manage Documents
+                </PrimaryButton>
+              ) : (
+                <PrimaryButton
+                  type="button"
+                  variant="driver"
+                  size="md"
+                  onClick={() => void syncFromServer()}
+                >
+                  Refresh Document Status
+                </PrimaryButton>
+              )}
               <Link href={APP_ROUTES.driver.status} style={{ alignSelf: 'center', fontWeight: 700, color: '#0b46f6', fontSize: '0.875rem' }}>
                 View Application Status →
               </Link>

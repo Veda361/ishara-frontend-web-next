@@ -145,7 +145,7 @@ export interface SosTriggerLog {
   id: string;
   triggeredAtIso: string;
   locationLabel: string;
-  locationSource: 'BROWSER_GEO' | 'DEMO_FALLBACK';
+  locationSource: 'BROWSER_GEO' | 'UNAVAILABLE' | 'DEMO_FALLBACK';
   note: string;
 }
 

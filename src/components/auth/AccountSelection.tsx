@@ -1,84 +1,52 @@
 'use client';
 
-import { useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
-  Info,
+  Bus,
+  LogOut,
   RefreshCw,
   ShieldCheck,
-  UserX,
+  UserCheck,
 } from 'lucide-react';
 import { BrandLogo } from '@/components/common/BrandLogo';
 import { PageContainer } from '@/components/common/PageContainer';
 import { PrimaryButton } from '@/components/common/PrimaryButton';
-import { AccountList } from '@/components/auth/AccountList';
+import { SecondaryButton } from '@/components/common/SecondaryButton';
 import { RoleBadge } from '@/components/auth/RoleBadge';
+import { LoadingState } from '@/components/ui/LoadingState';
 import { APP_ROUTES } from '@/config/routes';
-import type { AccountListLoadState } from '@/features/authentication/types';
-import {
-  GOOGLE_AUTH_PLACEHOLDER,
-  MOCK_GOOGLE_IDENTITY,
-} from '@/features/authentication/data/mockAccounts';
 import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
-import {
-  getContinueCtaLabel,
-  getLoginDestinationForRole,
-  getRoleNavigationTarget,
-  resolveSelectedAccount,
-} from '@/features/authentication/utils/accountRouting';
-import type { LinkedAccount } from '@/types/auth';
+import { resolveUserRouteDecision } from '@/features/auth/utils/routeDecision';
 import styles from './AccountSelection.module.css';
 
-export interface AccountSelectionProps {
-  initialAccounts: readonly LinkedAccount[];
-  initialLoadState?: AccountListLoadState;
-}
+export function AccountSelection() {
+  const {
+    hydrated,
+    sessionStatus,
+    sessionError,
+    user,
+    passengerProfile,
+    driverProfile,
+    refreshServerSession,
+    resetSession,
+    setIntendedRole,
+  } = useAuthSession();
 
-export function AccountSelection({
-  initialAccounts,
-  initialLoadState = 'ready',
-}: AccountSelectionProps) {
-  const router = useRouter();
-  const { setIntendedRole } = useAuthSession();
+  const decision = resolveUserRouteDecision({
+    sessionStatus: hydrated ? sessionStatus : 'loading',
+    user,
+    passengerProfile,
+    driverProfile,
+    targetPortal: 'SHARED',
+  });
 
-  const [loadState, setLoadState] = useState<AccountListLoadState>(
-    initialAccounts.length === 0 && initialLoadState === 'ready'
-      ? 'empty'
-      : initialLoadState,
-  );
-  const [accounts, setAccounts] = useState<readonly LinkedAccount[]>(initialAccounts);
-  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(
-    initialAccounts[0]?.id ?? null,
-  );
-  const [showGooglePlaceholder, setShowGooglePlaceholder] = useState(false);
-
-  const selectedAccount = resolveSelectedAccount(accounts, selectedAccountId);
-  const navigationTarget = selectedAccount
-    ? getRoleNavigationTarget(selectedAccount.role)
-    : null;
-  const continueLabel = getContinueCtaLabel(selectedAccount);
-
-  const handleContinue = () => {
-    if (!selectedAccount) return;
-    setIntendedRole(selectedAccount.role);
-    router.push(getLoginDestinationForRole(selectedAccount.role));
-  };
-
-  const handlePreviewState = (nextState: AccountListLoadState) => {
-    setShowGooglePlaceholder(false);
-    setLoadState(nextState);
-    if (nextState === 'empty') {
-      setAccounts([]);
-      setSelectedAccountId(null);
-    } else if (nextState === 'ready') {
-      setAccounts(initialAccounts);
-      setSelectedAccountId(initialAccounts[0]?.id ?? null);
-    }
-  };
+  const activeRole =
+    user?.globalRole === 'INDIVIDUAL_DRIVER' || Boolean(driverProfile)
+      ? ('DRIVER_CONDUCTOR' as const)
+      : ('PASSENGER' as const);
 
   return (
     <div className={styles.page}>
@@ -89,9 +57,7 @@ export function AccountSelection({
             <span>Back to Welcome</span>
           </Link>
 
-          <span className={styles.mockPill}>
-            {MOCK_GOOGLE_IDENTITY.providerLabel}
-          </span>
+          <span className={styles.mockPill}>Better Auth Session</span>
         </PageContainer>
       </header>
 
@@ -103,238 +69,139 @@ export function AccountSelection({
             </div>
 
             <div className={styles.titleBlock}>
-              <h1 className={styles.heading}>Select Your Account</h1>
+              <h1 className={styles.heading}>Choose Your ISHAARA Workspace</h1>
               <p className={styles.subtitle}>
-                We found the following account(s) linked with your Google login.
-                Choose the account you want to continue with.
+                Your active account and onboarding progress are restored directly from the ISHAARA server.
               </p>
             </div>
 
-            {loadState === 'loading' ? (
-              <div
-                className={styles.workspaceGrid}
-                aria-busy="true"
-                aria-label="Loading linked accounts"
-              >
-                <div className={styles.skeletonList}>
-                  <div className={styles.skeletonCard} />
-                  <div className={styles.skeletonCard} />
-                </div>
-                <div className={styles.skeletonPanel} />
-              </div>
+            {!hydrated || sessionStatus === 'loading' ? (
+              <LoadingState label="Checking active ISHAARA session..." />
             ) : null}
 
-            {loadState === 'error' ? (
+            {hydrated && sessionStatus === 'error' ? (
               <div className={styles.stateBox} role="alert">
                 <span className={styles.stateIconError} aria-hidden="true">
                   <AlertCircle size={22} />
                 </span>
                 <div className={styles.stateContent}>
-                  <h2 className={styles.stateTitle}>
-                    Unable to load linked accounts
-                  </h2>
+                  <h2 className={styles.stateTitle}>Unable to verify session</h2>
                   <p className={styles.stateDescription}>
-                    We could not retrieve your Google-linked ISHAARA profiles.
-                    Please retry or switch Google accounts.
+                    {sessionError ??
+                      'Temporary network issue reaching the ISHAARA backend. Retry without losing your account state.'}
                   </p>
                   <div className={styles.stateActions}>
                     <PrimaryButton
                       variant="primary"
                       size="md"
-                      onClick={() => handlePreviewState('ready')}
+                      onClick={() => void refreshServerSession()}
                     >
                       <RefreshCw size={16} aria-hidden="true" />
-                      <span>Retry</span>
-                    </PrimaryButton>
-                    <PrimaryButton
-                      variant="secondary"
-                      size="md"
-                      onClick={() => setShowGooglePlaceholder(true)}
-                    >
-                      Use a different Google account
+                      <span>Retry Session Check</span>
                     </PrimaryButton>
                   </div>
                 </div>
               </div>
             ) : null}
 
-            {loadState === 'empty' ? (
-              <div className={styles.stateBox}>
-                <span className={styles.stateIconNeutral} aria-hidden="true">
-                  <UserX size={22} />
-                </span>
-                <div className={styles.stateContent}>
-                  <h2 className={styles.stateTitle}>
-                    No linked ISHAARA accounts found
-                  </h2>
-                  <p className={styles.stateDescription}>
-                    No passenger or driver profiles are associated with{' '}
-                    <strong>{MOCK_GOOGLE_IDENTITY.displayEmail}</strong>. Try
-                    signing in with another Google account or return to the
-                    welcome screen.
-                  </p>
-                  <div className={styles.stateActions}>
-                    <PrimaryButton
-                      variant="primary"
-                      size="md"
-                      onClick={() => setShowGooglePlaceholder(true)}
-                    >
-                      Use a different Google account
-                    </PrimaryButton>
-                    <PrimaryButton
-                      href={APP_ROUTES.home}
-                      variant="secondary"
-                      size="md"
-                    >
-                      Back to Welcome
-                    </PrimaryButton>
-                  </div>
-                </div>
-              </div>
-            ) : null}
-
-            {loadState === 'ready' && accounts.length > 0 ? (
-              <div className={styles.workspaceGrid}>
-                <section
-                  className={styles.accountsColumn}
-                  aria-label="Available linked accounts"
-                >
-                  <AccountList
-                    accounts={accounts}
-                    selectedAccountId={selectedAccountId}
-                    onSelectAccount={setSelectedAccountId}
-                  />
-                </section>
-
-                <aside
-                  className={styles.contextColumn}
-                  aria-label="Selected account details and actions"
-                >
-                  {selectedAccount && navigationTarget ? (
-                    <div className={styles.summaryPanel}>
-                      <div className={styles.summaryHeader}>
-                        <span className={styles.summaryEyebrow}>
-                          Active Selection
-                        </span>
-                        <RoleBadge
-                          role={selectedAccount.role}
-                          label={selectedAccount.roleLabel}
-                        />
-                      </div>
-
-                      <p className={styles.summaryText}>
-                        {navigationTarget.summary}
-                      </p>
-
-                      <dl className={styles.summaryMeta}>
-                        <div className={styles.summaryMetaRow}>
-                          <dt>Workspace</dt>
-                          <dd>{selectedAccount.campusLabel}</dd>
-                        </div>
-                        <div className={styles.summaryMetaRow}>
-                          <dt>Destination</dt>
-                          <dd className={styles.routeCode}>
-                            {navigationTarget.destination}
-                          </dd>
-                        </div>
-                      </dl>
-                    </div>
-                  ) : null}
-
-                  <div className={styles.infoPanel}>
-                    <span className={styles.infoIcon} aria-hidden="true">
-                      <Info size={18} />
-                    </span>
-                    <div className={styles.infoCopy}>
-                      <p className={styles.infoTitle}>Using the wrong account?</p>
-                      <p className={styles.infoBody}>
-                        If you don&apos;t see the driver account or want to use
-                        a different Google account, you can sign out and try
-                        again.
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className={styles.actionStack}>
-                    <PrimaryButton
-                      variant="primary"
-                      size="lg"
-                      fullWidth
-                      disabled={!selectedAccount}
-                      onClick={handleContinue}
-                    >
-                      <span>{continueLabel}</span>
-                      <ArrowRight size={18} aria-hidden="true" />
-                    </PrimaryButton>
-
-                    <PrimaryButton
-                      variant="secondary"
-                      size="lg"
-                      fullWidth
-                      onClick={() =>
-                        setShowGooglePlaceholder((previous) => !previous)
-                      }
-                    >
-                      Use a different Google account
-                    </PrimaryButton>
-                  </div>
-                </aside>
-              </div>
-            ) : null}
-
-            {showGooglePlaceholder ? (
-              <div
-                className={styles.oauthNotice}
-                role="status"
-                aria-live="polite"
-              >
-                <span className={styles.oauthIcon} aria-hidden="true">
-                  <ShieldCheck size={18} />
-                </span>
-                <div className={styles.oauthBody}>
-                  <p className={styles.oauthTitle}>
-                    Google OAuth Integration Boundary (Phase 2)
-                  </p>
-                  <p className={styles.oauthMessage}>
-                    {GOOGLE_AUTH_PLACEHOLDER.message}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className={styles.dismissBtn}
-                  onClick={() => setShowGooglePlaceholder(false)}
-                >
-                  Dismiss
-                </button>
-              </div>
-            ) : null}
-
-            <div className={styles.devStateBar}>
-              <span className={styles.devStateLabel}>
-                Development state preview:
-              </span>
-              <div className={styles.devStateButtons}>
-                {(
-                  [
-                    ['ready', 'Linked Accounts (2)'],
-                    ['empty', 'Empty State'],
-                    ['loading', 'Loading'],
-                    ['error', 'Error'],
-                  ] as const
-                ).map(([stateKey, label]) => (
-                  <button
-                    key={stateKey}
-                    type="button"
-                    onClick={() => handlePreviewState(stateKey)}
-                    className={
-                      loadState === stateKey
-                        ? styles.devChipActive
-                        : styles.devChip
+            {hydrated && sessionStatus === 'authenticated' && user ? (
+              <div className={styles.summaryPanel} style={{ marginBottom: '20px' }}>
+                <div className={styles.summaryHeader}>
+                  <span className={styles.summaryEyebrow}>Signed-In Server Account</span>
+                  <RoleBadge
+                    role={activeRole}
+                    label={
+                      activeRole === 'DRIVER_CONDUCTOR'
+                        ? driverProfile?.workflowStatus === 'APPROVED'
+                          ? 'Approved Driver'
+                          : 'Driver Account'
+                        : passengerProfile?.isProfileCompleted
+                          ? 'Verified Student'
+                          : 'Passenger Account'
                     }
+                  />
+                </div>
+
+                <p className={styles.summaryText} style={{ fontWeight: 700, marginBottom: '6px' }}>
+                  {user.name} ({user.email.endsWith('@users.ishaara.local') ? (user.phoneNumber ?? 'Phone Account') : user.email})
+                </p>
+                <p className={styles.summaryText}>{decision.reason}</p>
+
+                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginTop: '14px' }}>
+                  <PrimaryButton
+                    href={decision.redirectTo ?? APP_ROUTES.passenger.dashboard}
+                    variant={activeRole === 'DRIVER_CONDUCTOR' ? 'driver' : 'gradient'}
+                    size="md"
                   >
-                    {label}
-                  </button>
-                ))}
+                    <span>Continue to My Workspace</span>
+                    <ArrowRight size={16} aria-hidden="true" />
+                  </PrimaryButton>
+
+                  <SecondaryButton type="button" size="md" onClick={resetSession}>
+                    <LogOut size={16} aria-hidden="true" />
+                    <span>Sign Out &amp; Switch Account</span>
+                  </SecondaryButton>
+                </div>
+              </div>
+            ) : null}
+
+            {hydrated && sessionStatus !== 'loading' ? (
+              <div className={styles.workspaceGrid}>
+                <div className={styles.summaryPanel}>
+                  <div className={styles.summaryHeader}>
+                    <span className={styles.summaryEyebrow}>Passenger / Student Portal</span>
+                    <UserCheck size={18} color="#4035f5" aria-hidden="true" />
+                  </div>
+                  <p className={styles.summaryText}>
+                    Search campus shuttles, compare fares, book rides, track drivers live, and manage saved locations.
+                  </p>
+                  <div style={{ marginTop: '14px' }}>
+                    <PrimaryButton
+                      href={`${APP_ROUTES.auth.login}?role=PASSENGER`}
+                      variant="gradient"
+                      size="md"
+                      fullWidth
+                      onClick={() => setIntendedRole('PASSENGER')}
+                    >
+                      <span>Sign In as Student / Passenger</span>
+                      <ArrowRight size={16} aria-hidden="true" />
+                    </PrimaryButton>
+                  </div>
+                </div>
+
+                <div className={styles.summaryPanel}>
+                  <div className={styles.summaryHeader}>
+                    <span className={styles.summaryEyebrow}>Driver &amp; Conductor Portal</span>
+                    <Bus size={18} color="#0b46f6" aria-hidden="true" />
+                  </div>
+                  <p className={styles.summaryText}>
+                    Restore approved driver status, manage vehicles and KYC documents, publish journeys, and accept requests.
+                  </p>
+                  <div style={{ marginTop: '14px' }}>
+                    <PrimaryButton
+                      href={APP_ROUTES.driver.login}
+                      variant="driver"
+                      size="md"
+                      fullWidth
+                      onClick={() => setIntendedRole('DRIVER_CONDUCTOR')}
+                    >
+                      <span>Sign In as Driver / Conductor</span>
+                      <ArrowRight size={16} aria-hidden="true" />
+                    </PrimaryButton>
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
+            <div className={styles.infoPanel} style={{ marginTop: '16px' }}>
+              <span className={styles.infoIcon} aria-hidden="true">
+                <ShieldCheck size={18} />
+              </span>
+              <div className={styles.infoCopy}>
+                <p className={styles.infoTitle}>Separate Student &amp; Driver Email Accounts</p>
+                <p className={styles.infoBody}>
+                  If you use two separate Google accounts (one for Student/Passenger and one for Driver), sign out first or choose your exact Gmail account when Google prompts you.
+                </p>
               </div>
             </div>
           </div>
@@ -343,4 +210,3 @@ export function AccountSelection({
     </div>
   );
 }
-

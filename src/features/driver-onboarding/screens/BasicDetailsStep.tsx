@@ -15,6 +15,13 @@ import {
 import { PrimaryButton } from '@/components/common/PrimaryButton';
 import { ErrorMessage } from '@/components/ui/ErrorMessage';
 import { APP_ROUTES } from '@/config/routes';
+import {
+  buildReverseGeocodedSnapshot,
+  DESKTOP_ACCURACY_DISCLAIMER,
+  getHonestLocationStatusPresentation,
+  requestFreshBrowserPosition,
+} from '@/lib/location/browserGeolocation';
+import { webApiClient } from '@/lib/api-client';
 import { normalizeIndianPhoneDigits } from '@/features/auth/schemas/authSchemas';
 import { OnboardingHeader } from '@/features/driver-onboarding/components/OnboardingHeader';
 import { OnboardingInput } from '@/features/driver-onboarding/components/OnboardingInput';
@@ -41,47 +48,69 @@ export function BasicDetailsStep() {
   const [formError, setFormError] = useState<string | null>(null);
   const [locationMessage, setLocationMessage] = useState<string | null>(null);
   const [locating, setLocating] = useState(false);
+  const [pendingLocation, setPendingLocation] = useState<{
+    coordinates: { latitude: number; longitude: number };
+    accuracyMeters: number;
+    recordedAtIso: string;
+    address: string;
+    statusLabel: string;
+    sourceLabel: string;
+    isApproximate: boolean;
+    isDesktopBrowser: boolean;
+    reverseGeocodeError: string | null;
+  } | null>(null);
 
-  const handleUseCurrentLocation = () => {
+  const handleUseCurrentLocation = async () => {
     setLocationMessage(null);
-
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setLocationMessage(
-        'Location services are unavailable in this browser. Please enter your address manually.',
-      );
-      return;
-    }
-
+    setPendingLocation(null);
     setLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        const lat = position.coords.latitude.toFixed(4);
-        const lng = position.coords.longitude.toFixed(4);
-        setValues((prev) => ({
-          ...prev,
-          address: `Current Location (${lat}, ${lng})`,
-          usedCurrentLocation: true,
-        }));
-        setFieldErrors((prev) => ({ ...prev, address: '' }));
-        setLocationMessage(
-          'Approximate coordinates captured. You can refine your city or locality manually.',
-        );
-        setLocating(false);
-      },
-      (err) => {
-        setLocating(false);
-        if (err.code === err.PERMISSION_DENIED) {
-          setLocationMessage(
-            'Location permission was denied. You can type your address manually above.',
-          );
-        } else {
-          setLocationMessage(
-            'Unable to fetch current location. Please enter your address manually.',
-          );
-        }
-      },
-      { enableHighAccuracy: false, timeout: 6000 },
-    );
+    try {
+      const fresh = await requestFreshBrowserPosition({ maximumAgeMs: 0 });
+      if (!fresh.ok) {
+        setLocationMessage(`${fresh.message} Please enter your address manually.`);
+        return;
+      }
+
+      const pos = fresh.position;
+      const presentation = getHonestLocationStatusPresentation(pos.status, pos, 'DEVICE');
+      const isDesktop = pos.deviceProfile.environment === 'DESKTOP_OR_LAPTOP';
+      const fallbackText = `Current Location (${pos.coordinates.latitude.toFixed(5)}, ${pos.coordinates.longitude.toFixed(5)})`;
+
+      let resolvedAddress = fallbackText;
+      let reverseError: string | null = null;
+      try {
+        const geocoded = await webApiClient.maps.reverseGeocode(pos.coordinates);
+        const snapshot = buildReverseGeocodedSnapshot({
+          sourceCoordinates: pos.coordinates,
+          geocodeResult: geocoded,
+          accuracyMeters: pos.accuracyMeters,
+          recordedAtIso: pos.recordedAtIso,
+          sourceMode: 'DEVICE',
+          isApproximate: pos.isLowAccuracy || isDesktop,
+        });
+        resolvedAddress = snapshot.formattedAddress;
+      } catch (err: unknown) {
+        reverseError =
+          err instanceof Error
+            ? `Reverse geocoding failed (${err.message}); exact coordinates remain intact.`
+            : 'Unable to look up street address.';
+      }
+
+      // Require explicit driver confirmation before updating address field.
+      setPendingLocation({
+        coordinates: pos.coordinates,
+        accuracyMeters: pos.accuracyMeters,
+        recordedAtIso: pos.recordedAtIso,
+        address: resolvedAddress,
+        statusLabel: presentation.label,
+        sourceLabel: presentation.sourceLabel,
+        isApproximate: pos.isLowAccuracy || pos.isNetworkEstimated,
+        isDesktopBrowser: isDesktop,
+        reverseGeocodeError: reverseError,
+      });
+    } finally {
+      setLocating(false);
+    }
   };
 
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
@@ -256,7 +285,7 @@ export function BasicDetailsStep() {
 
             <button
               type="button"
-              onClick={handleUseCurrentLocation}
+              onClick={() => void handleUseCurrentLocation()}
               disabled={locating}
               className={styles.locationBtn}
             >
@@ -265,6 +294,98 @@ export function BasicDetailsStep() {
                 {locating ? 'Detecting location...' : 'Use current location'}
               </span>
             </button>
+
+            {pendingLocation ? (
+              <div
+                role="alertdialog"
+                aria-label="Confirm detected residential address"
+                style={{
+                  marginTop: '8px',
+                  padding: '10px 12px',
+                  borderRadius: '12px',
+                  border: '1px solid #fcd34d',
+                  backgroundColor: '#fffbeb',
+                  color: '#1e293b',
+                  fontSize: '0.8rem',
+                  lineHeight: 1.45,
+                }}
+              >
+                <p style={{ margin: '0 0 4px', fontWeight: 700 }}>
+                  {pendingLocation.statusLabel} (±
+                  {Math.round(pendingLocation.accuracyMeters)} m)
+                </p>
+                <p style={{ margin: '0 0 4px' }}>
+                  <strong>Coordinates:</strong>{' '}
+                  {pendingLocation.coordinates.latitude.toFixed(5)},{' '}
+                  {pendingLocation.coordinates.longitude.toFixed(5)}
+                </p>
+                <p style={{ margin: '0 0 4px' }}>
+                  <strong>Address:</strong> {pendingLocation.address}
+                </p>
+                <p style={{ margin: '0 0 6px', fontSize: '0.74rem', color: '#475569' }}>
+                  {pendingLocation.sourceLabel} · Captured{' '}
+                  {new Date(pendingLocation.recordedAtIso).toLocaleTimeString('en-IN')}
+                </p>
+                {pendingLocation.reverseGeocodeError ? (
+                  <p style={{ margin: '0 0 6px', color: '#b91c1c', fontWeight: 600 }}>
+                    {pendingLocation.reverseGeocodeError}
+                  </p>
+                ) : null}
+                {pendingLocation.isApproximate || pendingLocation.isDesktopBrowser ? (
+                  <p style={{ margin: '0 0 8px', color: '#78350f' }}>
+                    {DESKTOP_ACCURACY_DISCLAIMER}
+                  </p>
+                ) : null}
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setValues((prev) => ({
+                        ...prev,
+                        address: pendingLocation.address,
+                        usedCurrentLocation: true,
+                      }));
+                      setFieldErrors((prev) => ({ ...prev, address: '' }));
+                      setLocationMessage(
+                        `${pendingLocation.statusLabel} confirmed (±${Math.round(pendingLocation.accuracyMeters)} m).`,
+                      );
+                      setPendingLocation(null);
+                    }}
+                    style={{
+                      border: '1px solid #16a34a',
+                      backgroundColor: '#16a34a',
+                      color: '#ffffff',
+                      borderRadius: '8px',
+                      padding: '4px 10px',
+                      fontSize: '0.75rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Confirm Address
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPendingLocation(null);
+                      setLocationMessage('Discarded detected address. Enter your address manually.');
+                    }}
+                    style={{
+                      border: '1px solid #cbd5e1',
+                      backgroundColor: '#ffffff',
+                      color: '#334155',
+                      borderRadius: '8px',
+                      padding: '4px 10px',
+                      fontSize: '0.75rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Enter Manually
+                  </button>
+                </div>
+              </div>
+            ) : null}
 
             {locationMessage ? (
               <p className={styles.locationNote} role="status">
